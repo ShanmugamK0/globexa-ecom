@@ -1,0 +1,24 @@
+.login-bg {
+  min-height: 100vh;
+  background: linear-gradient(
+    135deg,
+    #667eea,
+    #764ba2
+  );
+
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.login-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.login-bg > .card {
+  position: relative;
+  z-index: 1;
+}

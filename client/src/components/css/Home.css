@@ -1,0 +1,813 @@
+/* Home.css */
+
+/* Breadcrumb Styles */
+.breadcrumb {
+  background-color: #fff;
+  border: 1px solid #dee2e6;
+  border-radius: 6px;
+  padding: 12px 20px !important;
+  margin-bottom: 15px;
+}
+
+.breadcrumb-item {
+  font-size: 0.9rem;
+}
+
+.breadcrumb-item a {
+  color: #6c757d;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+
+.breadcrumb-item a:hover {
+  color: #0d6efd;
+}
+
+.breadcrumb-item.active {
+  color: #495057;
+  font-weight: 500;
+}
+
+.breadcrumb-item + .breadcrumb-item::before {
+  content: "\f105" !important; /* FontAwesome angle-right */
+  font-family: "Font Awesome 6 Free";
+  font-weight: 900;
+  color: #6c757d;
+  padding: 0 8px;
+}
+
+/* Remove default Bootstrap breadcrumb separator */
+.breadcrumb-item + .breadcrumb-item::before {
+  content: "" !important;
+}
+
+/* Home Page Container */
+.home-container {
+  padding: 10px 15px 20px 15px;
+}
+
+/* Toolbar Container */
+.toolbar-container {
+  margin-bottom: 15px;
+}
+
+.toolbar-container .bg-white {
+  padding: 12px 15px;
+  border: 1px solid #dee2e6;
+  border-radius: 6px;
+  background: white;
+}
+
+/* Table container */
+.table-wrapper {
+  border: 1px solid #dee2e6;
+  border-radius: 6px;
+  background: white;
+  overflow-x: auto;
+  min-height: auto;
+}
+
+/* TABLE */
+.custom-table {
+  width: max-content;
+  min-width: 1800px; /* Increased to accommodate category path column */
+  table-layout: fixed;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+/* Table cells */
+.custom-table th,
+.custom-table td {
+  white-space: nowrap;
+  padding: 10px 8px;
+  border-color: #dee2e6;
+  vertical-align: middle;
+}
+
+/* Table header */
+.custom-table thead th {
+  background: #f8f9fa;
+  font-weight: 600;
+  border-bottom: 2px solid #dee2e6;
+  padding: 12px 8px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+/* Table rows */
+.custom-table tbody tr:hover {
+  background-color: rgba(0, 123, 255, 0.05);
+}
+
+/* Image Column Styling */
+.img-col {
+  width: 70px !important;
+  text-align: center !important;
+  vertical-align: middle !important;
+}
+
+.table-img-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 50px;
+  width: 50px;
+  margin: 0 auto;
+}
+
+.table-img {
+  width: 50px;
+  height: 50px;
+  object-fit: contain;
+  border-radius: 4px;
+  background-color: #f8f9fa;
+  padding: 2px;
+  border: 1px solid #dee2e6;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  cursor: pointer;
+}
+
+.table-img:hover {
+  transform: scale(2.5);
+  z-index: 1000;
+  position: relative;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  border: 1px solid #0d6efd;
+}
+
+.table-img-placeholder {
+  width: 50px;
+  height: 50px;
+  background-color: #f8f9fa;
+  border: 1px dashed #dee2e6;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #6c757d;
+  font-size: 0.7rem;
+}
+
+.table-img-placeholder svg {
+  opacity: 0.5;
+}
+
+/* TEXT ELLIPSIS */
+.text-ellipsis {
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: help;
+}
+
+/* Date columns */
+.date-cell {
+  white-space: normal !important;
+  min-width: 140px;
+  line-height: 1.3;
+  font-size: 0.8rem;
+}
+
+.date-cell > div {
+  margin-bottom: 2px;
+}
+
+.date-cell small {
+  color: #6c757d;
+}
+
+/* Category Path Column Styling */
+.category-path-cell {
+  min-width: 250px !important;
+  max-width: 300px !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  position: relative;
+}
+
+.category-path-cell:hover {
+  overflow: visible;
+  z-index: 10;
+}
+
+.category-path-cell:hover .category-path-content {
+  position: absolute;
+  left: 0;
+  top: 0;
+  background: white;
+  border: 1px solid #dee2e6;
+  border-radius: 4px;
+  padding: 8px 12px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+  white-space: normal;
+  word-break: break-word;
+  max-width: 400px;
+  min-width: 300px;
+  z-index: 100;
+}
+
+.category-path-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.category-path-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.category-level-badge {
+  font-size: 10px !important;
+  padding: 2px 6px !important;
+  border-radius: 10px !important;
+  font-weight: 600 !important;
+  min-width: 40px;
+  text-align: center;
+}
+
+/* Category path with arrows styling */
+.category-path-with-arrows {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.category-path-arrow {
+  color: #6c757d;
+  font-size: 10px;
+  margin: 0 2px;
+  opacity: 0.7;
+}
+
+/* Category badges display */
+.category-badges-container {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.category-badge {
+  font-size: 11px !important;
+  padding: 2px 8px !important;
+  border-radius: 12px !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.category-badge-leaf {
+  background-color: #198754 !important;
+}
+
+.category-badge-intermediate {
+  background-color: #6c757d !important;
+}
+
+/* Tooltip enhancement for category path */
+/* .category-path-cell[title]:hover::after {
+  content: attr(title);
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.9);
+  color: white;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  white-space: normal;
+  max-width: 400px;
+  z-index: 9999;
+  margin-bottom: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  line-height: 1.4;
+  word-break: break-word;
+  font-weight: normal;
+} */
+
+/* Badges */
+.custom-table .badge {
+  font-size: 0.75rem;
+  padding: 0.3em 0.6em;
+  font-weight: 500;
+}
+
+/* Action buttons */
+.action-buttons {
+  min-width: 100px;
+}
+
+/* Empty state */
+.empty-state-cell {
+  height: 200px;
+}
+
+.empty-state-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+}
+
+.empty-state-content .text-muted {
+  color: #6c757d !important;
+}
+
+.empty-state-content strong {
+  color: #495057;
+  font-weight: 600;
+}
+
+/* Loading state */
+.spinner-border {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+/* Pagination container */
+.pagination-container {
+  padding: 12px 15px;
+  background: white;
+  border-radius: 6px;
+  border: 1px solid #dee2e6;
+  margin-top: 15px;
+}
+
+/* Search bar */
+.search-container {
+  min-width: 300px;
+}
+
+/* Clear search button */
+.btn-outline-primary {
+  border-color: #0d6efd;
+  color: #0d6efd;
+}
+
+.btn-outline-primary:hover {
+  background-color: #0d6efd;
+  color: white;
+}
+
+/* Scrollbar styling for table */
+.table-wrapper::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.table-wrapper::-webkit-scrollbar-track {
+  background: #f1f1f1;
+  border-radius: 3px;
+}
+
+.table-wrapper::-webkit-scrollbar-thumb {
+  background: #c1c1c1;
+  border-radius: 3px;
+}
+
+.table-wrapper::-webkit-scrollbar-thumb:hover {
+  background: #a8a8a8;
+}
+
+/* Bulk action bar */
+.bulk-action-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 1050;
+  animation: slideUp 0.3s ease;
+  margin-left: 220px; /* Adjust based on sidebar width */
+  width: calc(100% - 220px);
+}
+
+/* When sidebar is collapsed */
+.sidebar.collapsed ~ .main-content .bulk-action-bar {
+  margin-left: 70px;
+  width: calc(100% - 70px);
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+/* Selected row styling */
+.table-primary {
+  background-color: rgba(13, 110, 253, 0.1) !important;
+}
+
+/* Action buttons */
+.action-buttons .btn-sm {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.875rem;
+}
+
+/* Make the first column (checkbox column) more compact */
+.custom-table th:first-child,
+.custom-table td:first-child {
+  width: 45px !important;
+  padding: 8px 4px !important;
+  text-align: center;
+}
+
+/* Center checkboxes in their cells */
+.custom-table td:first-child .d-flex {
+  justify-content: center;
+}
+
+/* Form check container */
+.form-check {
+  margin-bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding-left: 0;
+}
+
+/* ========== SMALLER CHECKBOX STYLING ========== */
+/* Smaller Checkbox Styling */
+input[type="checkbox"].form-check-input {
+  width: 16px !important;
+  height: 16px !important;
+  min-width: 16px !important;
+  min-height: 16px !important;
+  margin: 0 !important;
+  cursor: pointer;
+  border: 1.5px solid #adb5bd;
+  border-radius: 3px;
+  vertical-align: middle;
+  position: relative;
+}
+
+/* Remove default browser styles */
+input[type="checkbox"] {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+}
+
+/* Checked state */
+input[type="checkbox"].form-check-input:checked {
+  background-color: #0d6efd;
+  border-color: #0d6efd;
+}
+
+/* Checkmark for checked state */
+input[type="checkbox"].form-check-input:checked::after {
+  content: '✓';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: white;
+  font-size: 10px;
+  font-weight: bold;
+  line-height: 1;
+}
+
+/* Focus state */
+input[type="checkbox"].form-check-input:focus {
+  box-shadow: 0 0 0 0.2rem rgba(13, 110, 253, 0.25);
+  outline: none;
+}
+
+/* Disabled state */
+input[type="checkbox"].form-check-input:disabled {
+  background-color: #e9ecef;
+  border-color: #ced4da;
+  cursor: not-allowed;
+}
+
+/* Disabled checked state */
+input[type="checkbox"].form-check-input:disabled:checked {
+  background-color: #b0d4ff;
+  border-color: #86b7fe;
+}
+
+/* Disabled checkmark */
+input[type="checkbox"].form-check-input:disabled:checked::after {
+  color: #6c757d;
+}
+
+/* Bulk action bar checkbox */
+.bulk-action-bar .form-check-input {
+  width: 14px !important;
+  height: 14px !important;
+}
+
+/* Stock badge colors */
+.badge.bg-success {
+  background-color: #198754 !important;
+}
+
+.badge.bg-warning {
+  background-color: #ffc107 !important;
+  color: #000 !important;
+}
+
+.badge.bg-secondary {
+  background-color: #6c757d !important;
+}
+
+.badge.bg-primary {
+  background-color: #0d6efd !important;
+}
+
+/* Form control focus states */
+.form-control:focus,
+.form-select:focus {
+  border-color: #86b7fe;
+  box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.25);
+}
+
+/* Input group focus */
+.input-group:focus-within .input-group-text {
+  border-color: #86b7fe;
+}
+
+.input-group-text {
+  background-color: #f8f9fa;
+  border-color: #ced4da;
+}
+
+/* Button hover effects */
+.btn {
+  transition: all 0.2s ease;
+}
+
+.btn:hover {
+  transform: translateY(-1px);
+}
+
+.btn-success {
+  background-color: #198754;
+  border-color: #198754;
+}
+
+.btn-success:hover {
+  background-color: #157347;
+  border-color: #146c43;
+}
+
+.btn-outline-primary:hover {
+  background-color: #0d6efd;
+  border-color: #0d6efd;
+  color: white;
+}
+
+.btn-outline-danger:hover {
+  background-color: #dc3545;
+  border-color: #dc3545;
+  color: white;
+}
+
+/* Firefox scrollbar */
+.table-wrapper {
+  scrollbar-width: thin;
+  scrollbar-color: #c1c1c1 #f1f1f1;
+}
+
+/* Make sure the table doesn't overflow on mobile */
+@media (max-width: 1200px) {
+  .table-wrapper {
+    margin-left: -0.75rem;
+    margin-right: -0.75rem;
+    border-radius: 0;
+  }
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+  .home-container {
+    padding: 8px 10px 15px 10px;
+  }
+  
+  .custom-table {
+    min-width: 1600px; /* Adjusted for mobile */
+  }
+  
+  /* Image column on mobile */
+  .img-col {
+    width: 60px !important;
+  }
+  
+  .table-img-wrapper {
+    width: 45px;
+    height: 45px;
+  }
+  
+  .table-img {
+    width: 45px;
+    height: 45px;
+  }
+  
+  .table-img-placeholder {
+    width: 45px;
+    height: 45px;
+  }
+  
+  /* Category path on mobile */
+  .category-path-cell {
+    min-width: 200px !important;
+    max-width: 250px !important;
+  }
+  
+  .category-path-text {
+    max-width: 150px;
+  }
+  
+  .category-path-cell:hover .category-path-content {
+    max-width: 300px;
+    min-width: 250px;
+  }
+  
+  /* Make toolbar stack vertically on mobile */
+  .toolbar-container .d-flex {
+    flex-direction: column;
+    gap: 10px;
+  }
+  
+  .toolbar-container .d-flex .input-group {
+    width: 100% !important;
+  }
+  
+  .empty-state-cell {
+    height: 180px;
+  }
+  
+  .breadcrumb {
+    padding: 10px 15px !important;
+  }
+  
+  .breadcrumb-item {
+    font-size: 0.85rem;
+  }
+  
+  .breadcrumb-item a {
+    font-size: 0.85rem;
+  }
+  
+  .toolbar-container {
+    margin-bottom: 12px;
+  }
+  
+  .pagination-container {
+    padding: 10px 12px;
+    margin-top: 12px;
+  }
+  
+  .bulk-action-bar {
+    margin-left: 0 !important;
+    width: 100% !important;
+    padding: 10px !important;
+  }
+  
+  .action-buttons {
+    flex-direction: column;
+    gap: 5px;
+  }
+  
+  .action-buttons .btn {
+    width: 100%;
+  }
+  
+  /* Smaller checkboxes on mobile */
+  input[type="checkbox"].form-check-input {
+    width: 14px !important;
+    height: 14px !important;
+  }
+  
+  .custom-table th:first-child,
+  .custom-table td:first-child {
+    width: 40px !important;
+    padding: 6px 4px !important;
+  }
+  
+  /* Reduce text sizes on mobile */
+  .text-ellipsis {
+    max-width: 150px;
+  }
+  
+  .date-cell {
+    min-width: 120px;
+    font-size: 0.75rem;
+  }
+  
+  /* Category badges on mobile */
+  .category-badge {
+    font-size: 10px !important;
+    padding: 1px 6px !important;
+  }
+  
+  .category-level-badge {
+    font-size: 9px !important;
+    padding: 1px 4px !important;
+    min-width: 35px;
+  }
+}
+
+/* Very small screens */
+@media (max-width: 576px) {
+  .category-path-cell {
+    min-width: 180px !important;
+    max-width: 200px !important;
+  }
+  
+  .category-path-text {
+    max-width: 120px;
+  }
+  
+  .category-path-cell:hover .category-path-content {
+    max-width: 250px;
+    min-width: 200px;
+  }
+}
+
+/* Animation for category path on hover */
+@keyframes fadeInPath {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.category-path-cell:hover .category-path-content {
+  animation: fadeInPath 0.2s ease forwards;
+}
+
+/* Fix for table row z-index issues */
+.custom-table tbody tr {
+  position: relative;
+  z-index: 1;
+}
+
+.custom-table tbody tr:hover {
+  z-index: 2;
+}
+
+.category-path-cell:hover {
+  z-index: 3;
+}
+
+/* Ensure category path tooltip doesn't interfere with image zoom */
+.table-img:hover {
+  z-index: 1001;
+}
+
+/* Print styles */
+@media print {
+  .bulk-action-bar,
+  .toolbar-container,
+  .pagination-container {
+    display: none !important;
+  }
+  
+  .table-wrapper {
+    border: none !important;
+    overflow: visible !important;
+  }
+  
+  .custom-table {
+    min-width: 100% !important;
+    width: 100% !important;
+  }
+  
+  .category-path-cell .category-path-content {
+    position: static !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+  
+  .category-path-cell {
+    overflow: visible !important;
+  }
+  
+  .category-path-text {
+    max-width: none !important;
+    white-space: normal !important;
+  }
+}
