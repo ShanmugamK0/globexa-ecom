@@ -16,6 +16,7 @@ const AddProduct = () => {
   const [fetching, setFetching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showCategoryDropdowns, setShowCategoryDropdowns] = useState(true);
+  const [productData, setProductData] = useState(null);
 
   // Data states
   const [brands, setBrands] = useState([]);
@@ -50,7 +51,7 @@ const AddProduct = () => {
     }
   ]);
 
-  // Form state
+  // Form state - UPDATED with categoryAttributes
   const [form, setForm] = useState({
     // Basic Info
     title: '',
@@ -62,6 +63,9 @@ const AddProduct = () => {
     category: '',
     parentCategory: '',
     categoryHierarchy: [],
+    
+    // NEW: Category Attributes
+    categoryAttributes: [],
     
     // Tax & HSN
     hsnCode: '',
@@ -155,7 +159,6 @@ const AddProduct = () => {
         }
       } catch (error) {
         console.error('Error fetching data:', error);
-        alert('Failed to load required data. Please refresh the page.');
       } finally {
         setLoading(false);
       }
@@ -176,6 +179,8 @@ const AddProduct = () => {
 
       if (response.data.success) {
         const product = response.data.data;
+
+        setProductData(product);
         
         // Update form with product data
         setForm({
@@ -186,6 +191,7 @@ const AddProduct = () => {
           category: product.category?._id || product.category || '',
           parentCategory: product.parentCategory || '',
           categoryHierarchy: product.categoryHierarchy || [],
+          categoryAttributes: product.categoryAttributes || [], // NEW: Load category attributes
           hsnCode: product.hsnCode || '',
           tax: product.tax?._id || product.tax || '',
           discount: product.discount?._id || product.discount || '',
@@ -205,8 +211,7 @@ const AddProduct = () => {
             warrantyPeriod: product.specifications?.warrantyPeriod || '1 Year',
             isReturnable: product.specifications?.isReturnable ?? true,
             returnWindow: product.specifications?.returnWindow || 7,
-            shippingClass: product.specifications?.shippingClass || 'standard',
-            ...(product.categoryAttributes || {})
+            shippingClass: product.specifications?.shippingClass || 'standard'
           },
           stockQuantity: product.stockQuantity || '',
           manageStock: product.manageStock ?? true,
@@ -219,8 +224,6 @@ const AddProduct = () => {
           metaTitle: product.metaTitle || '',
           metaDescription: product.metaDescription || ''
         });
-
-        console.log('Loaded product for edit:', product);
 
         // Set main image preview
         if (product.mainImage) {
@@ -298,7 +301,7 @@ const AddProduct = () => {
 
         // Process category selection if category hierarchy exists
         if (product.categoryHierarchy && product.categoryHierarchy.length > 0) {
-          await processCategoryHierarchy(product.categoryHierarchy);
+          await processCategoryHierarchy(product.categoryHierarchy, product);
         } else if (product.category) {
           // If no hierarchy but category exists, try to build it
           try {
@@ -313,28 +316,11 @@ const AddProduct = () => {
                 slug: category.slug,
                 level: category.level || 0
               }];
-              await processCategoryHierarchy(simpleHierarchy);
+              await processCategoryHierarchy(simpleHierarchy, product);
             }
           } catch (error) {
             console.warn('Could not fetch category details:', error);
           }
-        }
-
-        // Load any category attributes from the product data
-        if (product.categoryAttributes) {
-          // We need to find the category and its attributes
-          const selectedCategories = categoryLevels
-            .filter(level => level.selectedCategory)
-            .map(level => level.selectedCategory);
-            
-          selectedCategories.forEach(category => {
-            if (product.categoryAttributes[category._id]) {
-              setCategoryAttributes(prev => ({
-                ...prev,
-                [category._id]: product.categoryAttributes[category._id]
-              }));
-            }
-          });
         }
       }
     } catch (error) {
@@ -351,8 +337,6 @@ const AddProduct = () => {
       } else if (error.request) {
         errorMessage = 'No response from server. Please check your connection.';
       }
-      
-      alert(errorMessage);
       navigate('/dashboard/products');
     } finally {
       setFetching(false);
@@ -360,29 +344,19 @@ const AddProduct = () => {
   };
 
   /* ================= PROCESS CATEGORY HIERARCHY FOR EDIT ================= */
-  const processCategoryHierarchy = async (hierarchy) => {
+  const processCategoryHierarchy = async (hierarchy, productData) => {
     try {
-      console.log('Processing category hierarchy:', hierarchy);
+      const correctedHierarchy = [];
       
-      // Check if hierarchy is in reverse order (levels 2,1,0)
-      if (hierarchy.length > 0 && hierarchy[0].level === 2) {
-        console.log('Hierarchy is in reverse order, fixing...');
-        // Reverse the array to get correct order (0,1,2)
-        hierarchy = [...hierarchy].reverse();
-        console.log('Reversed hierarchy:', hierarchy);
-      }
-      
-      const updatedLevels = [];
-      
+      // First, fetch all categories to get their correct levels
       for (let i = 0; i < hierarchy.length; i++) {
         const categoryInfo = hierarchy[i];
         
-        // Try to find category in allCategories first
+        // Try to find category in allCategories
         let category = findCategoryById(categoryInfo.categoryId);
         
-        // If not found, fetch it from API
+        // If not found, fetch it
         if (!category) {
-          console.log(`Category ${categoryInfo.categoryId} not found in allCategories, fetching...`);
           try {
             const categoryResponse = await axios.get(
               `http://localhost:8000/api/categories/${categoryInfo.categoryId}`,
@@ -394,7 +368,7 @@ const AddProduct = () => {
             );
             if (categoryResponse.data.success) {
               category = categoryResponse.data.data;
-              // Add to allCategories for future reference
+              // Add to local and state
               setAllCategories(prev => {
                 if (!prev.find(cat => cat._id === category._id)) {
                   return [...prev, category];
@@ -409,53 +383,186 @@ const AddProduct = () => {
         }
         
         if (category) {
-          console.log(`Found category ${i}:`, category.name, 'level:', category.level);
+          // Create corrected category info with proper level
+          correctedHierarchy.push({
+            categoryId: category._id,
+            name: category.name,
+            slug: category.slug,
+            level: category.level, // Use the ACTUAL level from category data
+            categoryData: category
+          });
+        }
+      }
+      
+      // Now sort by level ascending (root to leaf)
+      const sortedHierarchy = [...correctedHierarchy].sort((a, b) => a.level - b.level);
+      
+      const updatedLevels = [];
+      
+      // Process each level in the CORRECTED hierarchy
+      for (let i = 0; i < sortedHierarchy.length; i++) {
+        const categoryInfo = sortedHierarchy[i];
+        const category = categoryInfo.categoryData;
+        
+        let categoriesToShow = [];
+        
+        if (i === 0) {
+          // First level: show all top-level categories
+          categoriesToShow = allCategories.filter(cat => 
+            !cat.parentCategory || cat.level === 0
+          );
+        } else {
+          // Get subcategories of previous category
+          const parentCategory = updatedLevels[i - 1].selectedCategory;
+          if (parentCategory) {
+            categoriesToShow = getSubCategories(parentCategory._id);
+          }
+        }
+        
+        // The LAST category in the sorted hierarchy is the LEAF category
+        const isLeafCategory = i === sortedHierarchy.length - 1;
+        
+        updatedLevels.push({
+          id: `level${i + 1}`,
+          name: i === 0 ? 'Main Category' : `Sub Category ${i}`,
+          selectedCategory: category,
+          categories: categoriesToShow,
+          loading: false,
+          isVisible: false, // Hide all levels in edit mode
+          isLeaf: isLeafCategory
+        });
+        
+        // If this is the leaf category, load its attributes
+        if (isLeafCategory) {
           
-          let categoriesToShow = [];
-          
-          if (i === 0) {
-            // First level (should be level 0 - top category)
-            if (category.level === 0) {
-              // Show all top-level categories
-              categoriesToShow = allCategories.filter(cat => cat.level === 0);
-            } else {
-              // If first category is not level 0, find its parent chain
-              console.warn('First category is not level 0:', category.name);
-              categoriesToShow = allCategories.filter(cat => cat.level === 0);
+          // Check if category has attributes
+          if (category.attributes && category.attributes.length > 0) {
+            // Set category attributes
+            setCategoryAttributes({
+              [category._id]: category.attributes
+            });
+            
+            // Initialize form categoryAttributes array from existing product data
+            if (productData && productData.categoryAttributes) {
+              
+              // Initialize form categoryAttributes array
+              const initialAttributes = [];
+              
+              // Process product's category attributes
+              if (Array.isArray(productData.categoryAttributes)) {
+                // It's already an array from backend
+                productData.categoryAttributes.forEach(attr => {
+                  if (attr.attributeId) {
+                    // Find matching attribute in category
+                    const matchingAttr = category.attributes.find(
+                      catAttr => catAttr._id === attr.attributeId
+                    );
+                    
+                    if (matchingAttr) {
+                      initialAttributes.push({
+                        attributeId: attr.attributeId,
+                        attributeName: attr.attributeName || matchingAttr.name,
+                        label: attr.label || matchingAttr.name,
+                        type: attr.type || matchingAttr.type,
+                        value: attr.value,
+                        options: attr.options || matchingAttr.values || [],
+                        unit: attr.unit || matchingAttr.unit || '',
+                        isRequired: attr.isRequired !== undefined ? attr.isRequired : matchingAttr.isRequired
+                      });
+                    }
+                  }
+                });
+              } else if (typeof productData.categoryAttributes === 'object') {
+                // It's an object (transformed by backend)
+                Object.values(productData.categoryAttributes).forEach(attr => {
+                  if (attr.attributeId) {
+                    // Find matching attribute in category
+                    const matchingAttr = category.attributes.find(
+                      catAttr => catAttr._id === attr.attributeId || 
+                                catAttr.name === attr.attributeName
+                    );
+                    
+                    if (matchingAttr) {
+                      initialAttributes.push({
+                        attributeId: attr.attributeId,
+                        attributeName: attr.attributeName || matchingAttr.name,
+                        label: attr.label || matchingAttr.name,
+                        type: attr.type || matchingAttr.type,
+                        value: attr.value,
+                        options: attr.options || matchingAttr.values || [],
+                        unit: attr.unit || matchingAttr.unit || '',
+                        isRequired: attr.isRequired !== undefined ? attr.isRequired : matchingAttr.isRequired
+                      });
+                    }
+                  }
+                });
+              }
+              // Update form with loaded attributes
+              setForm(prev => ({
+                ...prev,
+                categoryAttributes: initialAttributes
+              }));
             }
           } else {
-            // Subsequent levels: Get subcategories of previous selected category
-            const parentCategory = updatedLevels[i - 1].selectedCategory;
-            if (parentCategory) {
-              categoriesToShow = getSubCategories(parentCategory._id);
+            // Fetch fresh category data
+            try {
+              const categoryResponse = await axios.get(
+                `http://localhost:8000/api/categories/${category._id}`,
+                {
+                  headers: {
+                    Authorization: `Bearer ${localStorage.getItem('token')}`
+                  }
+                }
+              );
+              
+              if (categoryResponse.data.success) {
+                const freshCategory = categoryResponse.data.data;
+                
+                if (freshCategory.attributes && freshCategory.attributes.length > 0) {
+                  setCategoryAttributes({
+                    [freshCategory._id]: freshCategory.attributes
+                  });
+                }
+              }
+            } catch (error) {
+              console.error('Failed to fetch fresh category data:', error);
             }
-          }
-          
-          updatedLevels.push({
-            id: `level${i + 1}`,
-            name: i === 0 ? 'Main Category' : `Sub Category ${i}`,
-            selectedCategory: category,
-            categories: categoriesToShow,
-            loading: false,
-            isVisible: true
-          });
-
-          // Load attributes for this category
-          if (category.attributes && category.attributes.length > 0) {
-            setCategoryAttributes(prev => ({
-              ...prev,
-              [category._id]: category.attributes
-            }));
           }
         }
       }
 
       if (updatedLevels.length > 0) {
-        console.log('Setting category levels:', updatedLevels);
         setCategoryLevels(updatedLevels);
         
-        // Show selected categories in display mode
+        // Hide dropdowns and show selection only
         setShowCategoryDropdowns(false);
+        
+        // Update form with corrected hierarchy
+        const selectedCategories = updatedLevels
+          .filter(level => level.selectedCategory)
+          .map(level => level.selectedCategory);
+        
+        if (selectedCategories.length > 0) {
+          const leafCategory = selectedCategories[selectedCategories.length - 1];
+          const parentCategory = selectedCategories.length > 1 
+            ? selectedCategories[selectedCategories.length - 2] 
+            : null;
+
+          // Create hierarchy array with CORRECT levels
+          const formattedHierarchy = selectedCategories.map((cat, idx) => ({
+            categoryId: cat._id,
+            name: cat.name,
+            slug: cat.slug,
+            level: cat.level // Use the actual level from category
+          }));
+
+          setForm(prev => ({
+            ...prev,
+            category: leafCategory._id,
+            parentCategory: parentCategory ? parentCategory._id : '',
+            categoryHierarchy: formattedHierarchy
+          }));
+        }
       }
     } catch (error) {
       console.error('Error processing category hierarchy:', error);
@@ -477,116 +584,179 @@ const AddProduct = () => {
 
   /* ================= HANDLE CATEGORY SELECTION ================= */
   const handleCategoryChange = async (levelIndex, categoryId) => {
-    console.log('Category change:', levelIndex, categoryId);
     
     if (!categoryId) {
       // If clearing selection, remove all subsequent levels
-      const updatedLevels = categoryLevels.slice(0, levelIndex - 1);
+      const updatedLevels = categoryLevels.slice(0, levelIndex);
       setCategoryLevels(updatedLevels);
-      updateFormCategory([]);
+      
+      // Clear attributes for removed levels
+      const newCategoryAttributes = { ...categoryAttributes };
+      updatedLevels.forEach(level => {
+        if (level.selectedCategory && newCategoryAttributes[level.selectedCategory._id]) {
+          // Keep attributes for existing selected categories
+        }
+      });
+      setCategoryAttributes(newCategoryAttributes);
+      
+      updateFormCategory(updatedLevels.filter(l => l.selectedCategory));
       return;
     }
 
     const selectedCategory = findCategoryById(categoryId);
     if (!selectedCategory) {
-      console.log('Category not found:', categoryId);
       return;
-    }
-
-    // Update existing levels: mark previous levels as not visible for dropdowns
-    const updatedLevels = categoryLevels.map((level, index) => {
-      if (index < levelIndex - 1) { // Previous levels
-        return {
-          ...level,
-          isVisible: false // Hide previous levels from dropdown view
-        };
-      }
-      return level;
-    });
-
-    // Update the current level with selected category (and hide it)
-    if (levelIndex - 1 < updatedLevels.length) {
-      updatedLevels[levelIndex - 1] = {
-        ...updatedLevels[levelIndex - 1],
-        selectedCategory,
-        isVisible: false // Hide current level after selection
-      };
     }
 
     // Get subcategories for the selected category
     const subCategories = getSubCategories(categoryId);
+    
+    // Check if this is a leaf category (no subcategories)
+    const isLeafCategory = subCategories.length === 0;
 
-    if (subCategories.length > 0) {
-      // Add next level dropdown (show it)
-      updatedLevels.push({
-        id: `level${levelIndex + 1}`,
-        name: `Sub Category ${levelIndex}`,
-        selectedCategory: null,
-        categories: subCategories,
-        loading: false,
-        isVisible: true // Show next level
-      });
+    // Update category levels: 
+    // 1. Keep all previous levels but hide their dropdowns
+    // 2. Show current level as selected (with dropdown hidden)
+    // 3. If not leaf, show next level dropdown
+    const updatedLevels = [...categoryLevels];
+    
+    // Update current level with selected category
+    updatedLevels[levelIndex] = {
+      ...updatedLevels[levelIndex],
+      selectedCategory,
+      isVisible: false, // Hide current level dropdown after selection
+      isLeaf: isLeafCategory
+    };
+
+    // Remove any levels beyond current selection
+    if (updatedLevels.length > levelIndex + 1) {
+      updatedLevels.splice(levelIndex + 1);
+    }
+
+    // Add next level if not leaf
+    if (!isLeafCategory) {
+      // Find the next visible index for the new level
+      const nextVisibleIndex = levelIndex + 1;
+      
+      // Check if we need to insert or update
+      if (updatedLevels.length > nextVisibleIndex) {
+        // Update existing level
+        updatedLevels[nextVisibleIndex] = {
+          ...updatedLevels[nextVisibleIndex],
+          name: `Sub Category ${nextVisibleIndex}`,
+          selectedCategory: null,
+          categories: subCategories,
+          loading: false,
+          isVisible: true, // Show next level dropdown
+          isLeaf: false
+        };
+      } else {
+        // Add new level
+        updatedLevels.push({
+          id: `level${nextVisibleIndex + 1}`,
+          name: `Sub Category ${nextVisibleIndex}`,
+          selectedCategory: null,
+          categories: subCategories,
+          loading: false,
+          isVisible: true, // Show next level dropdown
+          isLeaf: false
+        });
+      }
+    } else {
+      // If it's a leaf category, ensure no subsequent levels exist
+      while (updatedLevels.length > levelIndex + 1) {
+        updatedLevels.pop();
+      }
     }
 
     setCategoryLevels(updatedLevels);
 
     // Build category hierarchy from selected categories
-    const selectedCategories = [];
-    updatedLevels.forEach(level => {
-      if (level && level.selectedCategory) {
-        selectedCategories.push(level.selectedCategory);
-      }
-    });
+    const selectedCategories = updatedLevels
+      .filter(level => level.selectedCategory)
+      .map(level => level.selectedCategory);
 
     updateFormCategory(selectedCategories);
     
-    // Load attributes for the selected category
-    if (selectedCategory.attributes && selectedCategory.attributes.length > 0) {
-      setCategoryAttributes(prev => ({
+    // Load attributes ONLY for leaf category
+    if (isLeafCategory) {
+      // Check if category has attributes
+      if (selectedCategory.attributes && selectedCategory.attributes.length > 0) {
+        // Set category attributes
+        setCategoryAttributes({
+          [selectedCategory._id]: selectedCategory.attributes
+        });
+        
+        // Initialize empty values for new attributes
+        const initialAttributes = selectedCategory.attributes.map(attr => {
+          // Check if we already have this attribute in form
+          const existingAttr = form.categoryAttributes?.find(
+            ca => ca.attributeId === attr._id
+          );
+          
+          if (existingAttr) {
+            return existingAttr;
+          }
+          
+          return {
+            attributeId: attr._id,
+            attributeName: attr.name,
+            label: attr.name,
+            type: attr.type || 'text',
+            value: '',
+            options: attr.values || [],
+            unit: attr.unit || '',
+            isRequired: attr.isRequired || false
+          };
+        });
+        
+        setForm(prev => ({
+          ...prev,
+          categoryAttributes: initialAttributes
+        }));
+      } else {
+        // No attributes for this category
+        setCategoryAttributes({});
+        setForm(prev => ({
+          ...prev,
+          categoryAttributes: []
+        }));
+      }
+    } else {
+      // Clear category attributes if not leaf
+      setCategoryAttributes({});
+      setForm(prev => ({
         ...prev,
-        [selectedCategory._id]: selectedCategory.attributes
+        categoryAttributes: []
       }));
-      
-      // Initialize empty values for new attributes
-      selectedCategory.attributes.forEach((attr, index) => {
-        const fieldName = `category_${selectedCategory._id}_attr_${index}`;
-        if (!form.specifications[fieldName]) {
-          setForm(prev => ({
-            ...prev,
-            specifications: {
-              ...prev.specifications,
-              [fieldName]: ''
-            }
-          }));
-        }
-      });
     }
   };
 
   /* ================= UPDATE FORM WITH SELECTED CATEGORY ================= */
-  const updateFormCategory = (categoryHierarchy) => {
-    if (categoryHierarchy.length === 0) {
+  const updateFormCategory = (selectedCategories) => {
+    if (selectedCategories.length === 0) {
       setForm(prev => ({
         ...prev,
         category: '',
         parentCategory: '',
-        categoryHierarchy: []
+        categoryHierarchy: [],
+        categoryAttributes: []
       }));
       return;
     }
 
     // Get leaf category (last in array)
-    const leafCategory = categoryHierarchy[categoryHierarchy.length - 1];
-    const parentCategory = categoryHierarchy.length > 1 
-      ? categoryHierarchy[categoryHierarchy.length - 2] 
+    const leafCategory = selectedCategories[selectedCategories.length - 1];
+    const parentCategory = selectedCategories.length > 1 
+      ? selectedCategories[selectedCategories.length - 2] 
       : null;
 
     // Create hierarchy array with proper levels
-    const formattedHierarchy = categoryHierarchy.map((cat, idx) => ({
+    const formattedHierarchy = selectedCategories.map((cat, idx) => ({
       categoryId: cat._id,
       name: cat.name,
       slug: cat.slug,
-      level: cat.level !== undefined ? cat.level : idx // Use category.level if available
+      level: cat.level !== undefined ? cat.level : idx
     }));
 
     setForm(prev => ({
@@ -600,22 +770,13 @@ const AddProduct = () => {
     if (errors.category) {
       setErrors(prev => ({ ...prev, category: '' }));
     }
-    
-    console.log('Updated form category:', {
-      category: leafCategory._id,
-      parentCategory: parentCategory ? parentCategory._id : null,
-      hierarchyLevels: formattedHierarchy.length
-    });
   };
 
   /* ================= RESET CATEGORY SELECTION ================= */
   const resetCategorySelection = () => {
-    // Show only the first dropdown
-    setShowCategoryDropdowns(true);
-    
-    // Get top-level categories again
+    // Get top-level categories
     const topLevelCategories = allCategories.filter(cat => 
-      cat.level === 0
+      !cat.parentCategory || cat.level === 0
     );
 
     // Reset to just the first level
@@ -626,32 +787,30 @@ const AddProduct = () => {
         selectedCategory: null,
         categories: topLevelCategories,
         loading: false,
-        isVisible: true
+        isVisible: true,
+        isLeaf: false
       }
     ]);
 
     setCategoryAttributes({});
 
-    // Clear all category attribute fields from form
-    const cleanedSpecifications = { ...form.specifications };
-    Object.keys(cleanedSpecifications).forEach(key => {
-      if (key.startsWith('category_')) {
-        delete cleanedSpecifications[key];
-      }
-    });
-
+    // Clear category attributes from form
     setForm(prev => ({
       ...prev,
       category: '',
       parentCategory: '',
       categoryHierarchy: [],
-      specifications: cleanedSpecifications
+      categoryAttributes: []
     }));
+
+    // Clear category error if exists
+    if (errors.category) {
+      setErrors(prev => ({ ...prev, category: '' }));
+    }
   };
 
   /* ================= RENDER CATEGORY DROPDOWNS ================= */
   const renderCategoryDropdowns = () => {
-    // Check if categoryLevels is defined and not empty
     if (!categoryLevels || categoryLevels.length === 0) {
       return (
         <div className="category-selection-wrapper">
@@ -663,76 +822,24 @@ const AddProduct = () => {
       );
     }
 
+    // Find the next visible dropdown level
+    const activeDropdownIndex = categoryLevels.findIndex(
+      level => level.isVisible && !level.selectedCategory
+    );
+
+    // Get all selected categories
     const selectedCategories = categoryLevels
       .filter(level => level && level.selectedCategory)
       .map(level => level.selectedCategory);
 
-    // If categories are selected and we're not showing dropdowns, display only the selection
-    if (selectedCategories.length > 0 && !showCategoryDropdowns) {
-      return (
-        <div className="category-selection-wrapper">
-          {/* Selected categories display - readonly mode */}
-          <div className="selected-categories-display mb-3 p-3 border rounded bg-light">
-            <div className="d-flex justify-content-between align-items-center mb-2">
-              <h6 className="text-success mb-0">
-                <i className="fas fa-sitemap me-2"></i>
-                Selected Category Path:
-              </h6>
-              <button
-                type="button"
-                className="btn btn-sm btn-outline-secondary"
-                onClick={resetCategorySelection}
-              >
-                <i className="fas fa-edit me-1"></i> Change Category
-              </button>
-            </div>
-            <div className="category-path">
-              {selectedCategories.map((cat, index) => {
-                // Display categories in the correct order (root to leaf)
-                const displayIndex = selectedCategories.length - 1 - index;
-                const displayCat = selectedCategories[displayIndex];
-                
-                return (
-                  <React.Fragment key={displayCat._id}>
-                    {displayIndex < selectedCategories.length - 1 && (
-                      <span className="text-muted mx-2">
-                        <i className="fas fa-chevron-right"></i>
-                      </span>
-                    )}
-                    <span className={`badge ${displayIndex === 0 ? 'bg-success' : 'bg-primary'}`}>
-                      {displayCat.name}
-                      {displayIndex === 0 && (
-                        <i className="fas fa-check ms-1"></i>
-                      )}
-                    </span>
-                  </React.Fragment>
-                );
-              })}
-            </div>
-            <div className="mt-2">
-              <small className="text-muted">
-                <i className="fas fa-info-circle me-1"></i>
-                Final category: <strong>{selectedCategories[0]?.name}</strong>
-              </small>
-            </div>
-            <div className="alert alert-info small mt-3 mb-0 py-2">
-              <i className="fas fa-info-circle me-2"></i>
-              Click "Change Category" above to modify the category selection.
-            </div>
-          </div>
-          
-          {/* Render Category Attributes */}
-          {renderCategoryAttributes()}
-        </div>
-      );
-    }
+    // Check if we've reached a leaf category
+    const isLeafReached = categoryLevels.some(level => level.isLeaf && level.selectedCategory);
 
-    // Otherwise, show the full dropdown interface
     return (
       <div className="category-selection-wrapper">
-        {/* Selected categories display */}
+        {/* Selected Categories Summary - Always show if there are selected categories */}
         {selectedCategories.length > 0 && (
-          <div className="selected-categories-display mb-3 p-3 border rounded bg-light">
+          <div className="selected-categories-summary mb-3 p-3 border rounded bg-light">
             <div className="d-flex justify-content-between align-items-center mb-2">
               <h6 className="text-success mb-0">
                 <i className="fas fa-sitemap me-2"></i>
@@ -740,163 +847,183 @@ const AddProduct = () => {
               </h6>
               <button
                 type="button"
-                className="btn btn-sm btn-outline-secondary"
-                onClick={resetCategorySelection}
+                className="btn btn-sm btn-outline-danger"
+                onClick={() => {resetCategorySelection();}}
               >
-                <i className="fas fa-redo me-1"></i> Reset All
+                <i className="fas fa-times me-1"></i> Clear All
               </button>
             </div>
-            <div className="category-path">
+            
+            {/* Category Path Display */}
+            <div className="category-path mb-2">
               {selectedCategories.map((cat, index) => {
-                // Display categories in the correct order (root to leaf)
-                const displayIndex = selectedCategories.length - 1 - index;
-                const displayCat = selectedCategories[displayIndex];
-                
+                const isLeaf = categoryLevels[index]?.isLeaf;
                 return (
-                  <React.Fragment key={displayCat._id}>
-                    {displayIndex < selectedCategories.length - 1 && (
+                  <React.Fragment key={cat._id}>
+                    {index > 0 && (
                       <span className="text-muted mx-2">
                         <i className="fas fa-chevron-right"></i>
                       </span>
                     )}
-                    <span className={`badge ${displayIndex === 0 ? 'bg-success' : 'bg-primary'}`}>
-                      {displayCat.name}
-                      {displayIndex === 0 && (
-                        <i className="fas fa-check ms-1"></i>
-                      )}
+                    <span className={`badge ${isLeaf ? 'bg-success' : 'bg-primary'} fs-6 py-2 px-3`}>
+                      <i className={`fas ${isLeaf ? 'fa-leaf' : 'fa-folder'} me-1`}></i>
+                      {cat.name}
+                      {isLeaf && <small className="ms-1">(Leaf)</small>}
                     </span>
                   </React.Fragment>
                 );
               })}
             </div>
-            <small className="text-muted mt-2 d-block">
-              <i className="fas fa-info-circle me-1"></i>
-              Final category ID: {form.category} | Levels: {selectedCategories.length}
-            </small>
-          </div>
-        )}
-
-        {/* Dynamic Category Dropdowns - only visible when showCategoryDropdowns is true */}
-        <div className="category-dropdowns-container">
-          <div className="row g-3">
-            {categoryLevels.map((level, index) => {
-              // Check if level is defined
-              if (!level) return null;
-              
-              return (
-                <div className="col-md-6 col-lg-12" key={level.id || `level-${index}`}>
-                  <div className="category-dropdown-card p-3 border rounded mb-3">
-                    <div className="d-flex justify-content-between align-items-center mb-2">
-                      <label className="form-label fw-semibold mb-0">
-                        {level.name || `Level ${index + 1}`}
-                        {index === 0 && <span className="text-danger ms-1">*</span>}
-                      </label>
-                      {index > 0 && (
-                        <span className="badge bg-light text-dark">
-                          Step {index + 1}
-                        </span>
-                      )}
-                    </div>
-                    
-                    <div className="input-group">
-                      <select
-                        className={`form-select ${errors.category && touched.category && !form.category && index === 0 ? 'is-invalid' : ''}`}
-                        value={level.selectedCategory ? level.selectedCategory._id : ''}
-                        onChange={(e) => handleCategoryChange(index + 1, e.target.value)}
-                        onBlur={() => handleBlur({ target: { name: 'category', value: form.category } })}
-                        disabled={index > 0 && (!categoryLevels[index - 1] || !categoryLevels[index - 1].selectedCategory)}
-                      >
-                        <option value="">
-                          {index > 0 && (!categoryLevels[index - 1] || !categoryLevels[index - 1].selectedCategory) 
-                            ? `-- Select ${categoryLevels[index - 1]?.name || 'previous category'} First --`
-                            : `-- Select ${level.name || 'category'} --`
-                          }
-                        </option>
-                        {level.categories && Array.isArray(level.categories) && level.categories.map(cat => {
-                          if (!cat) return null;
-                          const subCount = cat._id ? getSubCategories(cat._id).length : 0;
-                          const optionText = subCount > 0 
-                            ? `${cat.name || 'Unknown'} (${subCount} subcategories available)`
-                            : `${cat.name || 'Unknown'} ✓ Leaf node`;
-                          
-                          return (
-                            <option key={cat._id || `cat-${Math.random()}`} value={cat._id}>
-                              {optionText}
-                            </option>
-                          );
-                        })}
-                      </select>
-                      {level.loading && (
-                        <span className="input-group-text">
-                          <span className="spinner-border spinner-border-sm" role="status">
-                            <span className="visually-hidden">Loading...</span>
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                    
-                    <small className="text-muted mt-1 d-block">
-                      {index > 0 && (!categoryLevels[index - 1] || !categoryLevels[index - 1].selectedCategory) ? (
-                        <>
-                          <i className="fas fa-lock me-1"></i>
-                          Select the previous category level first
-                        </>
-                      ) : (level.categories && level.categories.length === 0 && index > 0) ? (
-                        <>
-                          <i className="fas fa-info-circle me-1"></i>
-                          No subcategories available for this selection
-                        </>
-                      ) : (
-                        <>
-                          <i className="fas fa-layer-group me-1"></i>
-                          {level.categories?.length || 0} option(s) available
-                        </>
-                      )}
-                    </small>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Render Category Attributes */}
-        {renderCategoryAttributes()}
-
-        {/* Category selection status */}
-        {showCategoryDropdowns && (
-          <div className="category-status mt-3 p-3 border rounded">
-            <h6 className="border-bottom pb-2 mb-2">
-              <i className="fas fa-chart-bar me-2"></i>
-              Category Selection Status
-            </h6>
-            <div className="row">
-              <div className="col-md-6">
-                <div className="d-flex align-items-center mb-2">
-                  <div className={`status-indicator me-2 ${form.category ? 'bg-success' : 'bg-danger'}`}></div>
-                  <span className="small">
-                    <strong>Final Category:</strong> {form.category ? 'Selected ✓' : 'Not Selected ✗'}
-                  </span>
-                </div>
-                <div className="d-flex align-items-center mb-2">
-                  <div className="status-indicator me-2 bg-info"></div>
-                  <span className="small">
-                    <strong>Hierarchy Levels:</strong> {form.categoryHierarchy.length}
-                  </span>
-                </div>
-              </div>
-              <div className="col-md-6">
-                <div className="alert alert-info small mb-0 py-2">
-                  <i className="fas fa-lightbulb me-2"></i>
-                  <strong>Tip:</strong> Select sequentially from top to bottom. Each selection enables the next level.
+            
+            {/* Category Info */}
+            <div className="category-info small text-muted">
+              <div className="d-flex justify-content-between">
+                <div>
+                  <i className="fas fa-info-circle me-1"></i>
+                  {selectedCategories.length} level(s) selected
+                  {isLeafReached && ' - Leaf category reached!'}
                 </div>
               </div>
             </div>
           </div>
         )}
 
+        {/* Active Dropdown - Only show one at a time */}
+        {activeDropdownIndex !== -1 && (
+          <div className="active-dropdown-section mb-4">
+            <div className="category-dropdown-card p-3 border rounded">
+              <div className="d-flex justify-content-between align-items-center mb-2">
+                <label className="form-label fw-semibold mb-0">
+                  {categoryLevels[activeDropdownIndex].name}
+                  {activeDropdownIndex === 0 && <span className="text-danger ms-1">*</span>}
+                </label>
+                <span className="badge bg-light text-dark">
+                  Step {activeDropdownIndex + 1}
+                </span>
+              </div>
+              
+              <div className="input-group">
+                <select
+                  className={`form-select ${errors.category && touched.category && !form.category && activeDropdownIndex === 0 ? 'is-invalid' : ''}`}
+                  value=""
+                  onChange={(e) => handleCategoryChange(activeDropdownIndex, e.target.value)}
+                  onBlur={() => handleBlur({ target: { name: 'category', value: form.category } })}
+                  disabled={activeDropdownIndex > 0 && !categoryLevels[activeDropdownIndex - 1]?.selectedCategory}
+                >
+                  <option value="">
+                    {activeDropdownIndex > 0 && !categoryLevels[activeDropdownIndex - 1]?.selectedCategory
+                      ? `-- Select ${categoryLevels[activeDropdownIndex - 1]?.name || 'previous category'} First --`
+                      : `-- Select ${categoryLevels[activeDropdownIndex].name} --`
+                    }
+                  </option>
+                  {categoryLevels[activeDropdownIndex].categories && 
+                  Array.isArray(categoryLevels[activeDropdownIndex].categories) && 
+                  categoryLevels[activeDropdownIndex].categories.map(cat => {
+                    if (!cat) return null;
+                    const subCount = cat._id ? getSubCategories(cat._id).length : 0;
+                    const isLeaf = subCount === 0;
+                    const optionText = isLeaf 
+                      ? `${cat.name}`
+                      : `${cat.name} (${subCount} subcategories)`;
+                    
+                    return (
+                      <option key={cat._id} value={cat._id}>
+                        {optionText}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              
+              <small className="text-muted mt-1 d-block">
+                {activeDropdownIndex > 0 && !categoryLevels[activeDropdownIndex - 1]?.selectedCategory ? (
+                  <>
+                    <i className="fas fa-lock me-1"></i>
+                    Select the previous category level first
+                  </>
+                ) : (categoryLevels[activeDropdownIndex].categories && 
+                    categoryLevels[activeDropdownIndex].categories.length === 0) ? (
+                  <>
+                    <i className="fas fa-info-circle me-1"></i>
+                    No subcategories available - this is a leaf category
+                  </>
+                ) : (
+                  <>
+                    <i className="fas fa-layer-group me-1"></i>
+                    {categoryLevels[activeDropdownIndex].categories?.length || 0} option(s) available
+                  </>
+                )}
+              </small>
+            </div>
+          </div>
+        )}
+
+        {/* Category Status - Show when leaf category is reached */}
+        {isLeafReached ? (
+          <div className="category-status-card card border-success mb-3">
+            <div className="card-body p-3">
+              <h6 className="card-title text-success mb-2">
+                <i className="fas fa-check-circle me-2"></i>
+                Category Selection Complete!
+              </h6>
+              <div className="row small">
+                <div className="col-md-6">
+                  <div className="mb-1">
+                    <strong>Total Levels:</strong> {selectedCategories.length}
+                  </div>
+                  <div className="mb-1">
+                    <strong>Leaf Category:</strong> 
+                    <span className="badge bg-success ms-2">
+                      {selectedCategories[selectedCategories.length - 1]?.name}
+                    </span>
+                  </div>
+                </div>
+                <div className="col-md-6">
+                  <div className="alert alert-info small py-1 mb-0">
+                    <i className="fas fa-lightbulb me-1"></i>
+                    Category attributes (if any) are displayed below.
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          // Show selection guidance when no leaf category is reached yet
+          <div className="category-guide mt-3 p-3 border rounded">
+            <h6 className="border-bottom pb-2 mb-2">
+              <i className="fas fa-chart-bar me-2"></i>
+              Category Selection Guide
+            </h6>
+            <div className="row small">
+              <div className="col-md-6">
+                <div className="d-flex align-items-center mb-2">
+                  <div className={`status-indicator me-2 ${selectedCategories.length > 0 ? 'bg-success' : 'bg-danger'}`}></div>
+                  <span>
+                    <strong>Selected Levels:</strong> {selectedCategories.length}
+                  </span>
+                </div>
+                <div className="d-flex align-items-center mb-2">
+                  <div className={`status-indicator me-2 ${isLeafReached ? 'bg-success' : 'bg-warning'}`}></div>
+                  <span>
+                    <strong>Leaf Category:</strong> {isLeafReached ? 'Reached ✓' : 'Not reached ✗'}
+                  </span>
+                </div>
+              </div>
+              <div className="col-md-6">
+                <div className="alert alert-info small py-1 mb-0">
+                  <i className="fas fa-lightbulb me-2"></i>
+                  <strong>Tip:</strong> Continue selecting categories until you reach a leaf category (no subcategories) to see attributes.
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Category Attributes - Only for leaf category */}
+        {renderCategoryAttributes()}
+
         {/* Category validation error */}
-        {errors.category && touched.category && (
+        {errors.category && touched.category && !form.category && selectedCategories.length === 0 && (
           <div className="alert alert-danger mt-3 py-2">
             <i className="fas fa-exclamation-circle me-2"></i>
             {errors.category}
@@ -908,53 +1035,69 @@ const AddProduct = () => {
 
   /* ================= RENDER CATEGORY ATTRIBUTES ================= */
   const renderCategoryAttributes = () => {
-    // Get all selected categories
-    const selectedCategories = categoryLevels
-      .filter(level => level.selectedCategory)
-      .map(level => level.selectedCategory);
+    // Get leaf category (last selected category that's marked as leaf)
+    const leafCategory = categoryLevels.find(level => level.isLeaf && level.selectedCategory);
+    
+    if (!leafCategory || !leafCategory.selectedCategory) {
+      return (
+        <div className="alert alert-info mt-3">
+          <i className="fas fa-info-circle me-2"></i>
+          Select a leaf category (no subcategories) to see category-specific attributes.
+        </div>
+      );
+    }
 
-    if (selectedCategories.length === 0) return null;
-
+    const category = leafCategory.selectedCategory;
+    
+    if (!categoryAttributes[category._id] || categoryAttributes[category._id].length === 0) {
+      return (
+        <div className="alert alert-warning mt-3">
+          <i className="fas fa-exclamation-triangle me-2"></i>
+          No attributes defined for this category.
+        </div>
+      );
+    }
+    
     return (
-      <div className="category-attributes-section mt-4">
-        <h6 className="border-bottom pb-2 mb-3">
-          <i className="fas fa-tags me-2 text-primary"></i>
-          Category Specific Attributes
+      <div className="category-attributes-section mt-4 p-4 bg-light border rounded">
+        <h6 className="border-bottom pb-2 mb-3 text-success">
+          <i className="fas fa-tags me-2"></i>
+          {category.name} - Category Attributes
+          <span className="badge bg-success ms-2">
+            Leaf Category <i className="fas fa-leaf ms-1"></i>
+          </span>
         </h6>
         
         <div className="row g-3">
-          {selectedCategories.map((category, catIndex) => {
-            if (!categoryAttributes[category._id] || categoryAttributes[category._id].length === 0) {
-              return null;
-            }
-
+          {categoryAttributes[category._id].map((attr, attrIndex) => {
+            const attributeId = attr._id || attr.attributeId;
+            const attributeName = attr.name || attr.attributeName;
+            
+            // Find existing value from form.categoryAttributes
+            const existingAttr = form.categoryAttributes?.find(
+              ca => ca.attributeId === attributeId
+            );
+            const fieldValue = existingAttr?.value || '';
+            
             return (
-              <div key={category._id} className="col-12 mb-4">
-                <div className="card">
-                  <div className="card-header bg-light py-2">
-                    <h6 className="mb-0">
-                      <i className="fas fa-layer-group me-2"></i>
-                      {category.name} Attributes
-                    </h6>
+              <div key={`${category._id}-${attrIndex}`} className="col-md-6">
+                <label className="form-label fw-medium">
+                  {attributeName}
+                  {attr.isRequired && <span className="text-danger ms-1">*</span>}
+                  <small className="text-muted ms-2">
+                    ({attr.type})
+                  </small>
+                </label>
+                
+                {renderAttributeInput(attr, category._id, attrIndex)}
+                
+                {/* Required field error */}
+                {attr.isRequired && !fieldValue && form.category && (
+                  <div className="text-danger small mt-1">
+                    <i className="fas fa-exclamation-circle me-1"></i>
+                    {attributeName} is required
                   </div>
-                  <div className="card-body">
-                    <div className="row g-3">
-                      {categoryAttributes[category._id].map((attr, attrIndex) => (
-                        <div key={`${category._id}-${attrIndex}`} className="col-md-6">
-                          <label className="form-label">
-                            {attr.name}
-                            {attr.isRequired && <span className="text-danger ms-1">*</span>}
-                            <small className="text-muted ms-2">
-                              ({attr.type})
-                            </small>
-                          </label>
-                          
-                          {renderAttributeInput(attr, category._id, attrIndex)}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+                )}
               </div>
             );
           })}
@@ -965,21 +1108,66 @@ const AddProduct = () => {
 
   /* ================= RENDER ATTRIBUTE INPUT ================= */
   const renderAttributeInput = (attr, categoryId, attrIndex) => {
-    const fieldName = `category_${categoryId}_attr_${attrIndex}`;
-    const fieldValue = form.specifications?.[fieldName] || '';
+    const attributeId = attr._id || attr.attributeId;
+    const attributeName = attr.name || attr.attributeName;
+    
+    // Find existing value from form.categoryAttributes
+    const existingAttr = form.categoryAttributes?.find(
+      ca => ca.attributeId === attributeId
+    );
+    const fieldValue = existingAttr?.value || '';
+
+    const handleInputChange = (value) => {
+      setForm(prev => {
+        const existingIndex = prev.categoryAttributes.findIndex(
+          ca => ca.attributeId === attributeId
+        );
+        
+        if (existingIndex >= 0) {
+          // Update existing attribute
+          const updatedAttributes = [...prev.categoryAttributes];
+          updatedAttributes[existingIndex] = {
+            ...updatedAttributes[existingIndex],
+            value: value,
+            updatedAt: new Date()
+          };
+          
+          return {
+            ...prev,
+            categoryAttributes: updatedAttributes
+          };
+        } else {
+          // Add new attribute
+          const newAttribute = {
+            attributeId: attributeId,
+            attributeName: attributeName,
+            label: attributeName,
+            type: attr.type || 'text',
+            value: value,
+            options: attr.values || [],
+            unit: attr.unit || '',
+            isRequired: attr.isRequired || false
+          };
+          
+          return {
+            ...prev,
+            categoryAttributes: [...prev.categoryAttributes, newAttribute]
+          };
+        }
+      });
+    };
 
     switch (attr.type) {
       case 'select':
         return (
           <select
             className={`form-select ${attr.isRequired && !fieldValue ? 'is-invalid' : ''}`}
-            name={fieldName}
             value={fieldValue}
-            onChange={(e) => handleAttributeChange(fieldName, e.target.value)}
+            onChange={(e) => handleInputChange(e.target.value)}
             required={attr.isRequired}
           >
-            <option value="">-- Select {attr.name} --</option>
-            {attr.values.map((value, index) => (
+            <option value="">-- Select {attributeName} --</option>
+            {attr.values && attr.values.map((value, index) => (
               <option key={index} value={value}>{value}</option>
             ))}
           </select>
@@ -990,9 +1178,8 @@ const AddProduct = () => {
           <div>
             <select
               className={`form-select ${attr.isRequired && !fieldValue ? 'is-invalid' : ''}`}
-              name={fieldName}
               value={fieldValue}
-              onChange={(e) => handleAttributeChange(fieldName, e.target.value)}
+              onChange={(e) => handleInputChange(e.target.value)}
               required={attr.isRequired}
             >
               <option value="">-- Select Color --</option>
@@ -1011,15 +1198,13 @@ const AddProduct = () => {
               )}
             </select>
             {fieldValue && (
-              <div className="mt-2">
+              <div className="mt-2 d-flex align-items-center">
                 <span 
-                  className="color-preview d-inline-block rounded-circle border"
+                  className="color-preview d-inline-block rounded-circle border me-2"
                   style={{
                     width: '24px',
                     height: '24px',
                     backgroundColor: fieldValue.toLowerCase(),
-                    verticalAlign: 'middle',
-                    marginRight: '8px'
                   }}
                 ></span>
                 <span className="text-muted small">{fieldValue}</span>
@@ -1033,10 +1218,9 @@ const AddProduct = () => {
           <input
             type="number"
             className={`form-control ${attr.isRequired && !fieldValue ? 'is-invalid' : ''}`}
-            name={fieldName}
             value={fieldValue}
-            onChange={(e) => handleAttributeChange(fieldName, e.target.value)}
-            placeholder={`Enter ${attr.name}`}
+            onChange={(e) => handleInputChange(e.target.value)}
+            placeholder={`Enter ${attributeName}`}
             required={attr.isRequired}
             min="0"
           />
@@ -1048,25 +1232,13 @@ const AddProduct = () => {
           <input
             type="text"
             className={`form-control ${attr.isRequired && !fieldValue ? 'is-invalid' : ''}`}
-            name={fieldName}
             value={fieldValue}
-            onChange={(e) => handleAttributeChange(fieldName, e.target.value)}
-            placeholder={`Enter ${attr.name}`}
+            onChange={(e) => handleInputChange(e.target.value)}
+            placeholder={`Enter ${attributeName}`}
             required={attr.isRequired}
           />
         );
     }
-  };
-
-  /* ================= HANDLE ATTRIBUTE CHANGE ================= */
-  const handleAttributeChange = (fieldName, value) => {
-    setForm(prev => ({
-      ...prev,
-      specifications: {
-        ...prev.specifications,
-        [fieldName]: value
-      }
-    }));
   };
 
   /* ================= VALIDATION RULES ================= */
@@ -1320,7 +1492,6 @@ const AddProduct = () => {
   /* ================= CALCULATE DISCOUNT ================= */
   const calculateDiscount = () => {
     if (!form.discount || !form.basePrice) {
-      alert('Please select a discount and enter base price first');
       return;
     }
     
@@ -1344,8 +1515,6 @@ const AddProduct = () => {
       compareAtPrice: basePrice.toFixed(2),
       isOnSale: true // Automatically mark as on sale
     }));
-    
-    alert(`Applied ${selectedDiscount.type === 'percentage' ? `${selectedDiscount.value}%` : `₹${selectedDiscount.value}`} discount! New price: ₹${calculatedPrice.toFixed(2)}`);
   };
 
   /* ================= HANDLE MAIN IMAGE UPLOAD ================= */
@@ -1356,13 +1525,11 @@ const AddProduct = () => {
     // Validate file type
     const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     if (!validTypes.includes(file.type)) {
-      alert('Please upload a valid image file (JPEG, PNG, WebP, or GIF)');
       return;
     }
 
     // Validate file size (max 10MB)
     if (file.size > 10 * 1024 * 1024) {
-      alert('Image file size should be less than 10MB');
       return;
     }
 
@@ -1396,12 +1563,10 @@ const AddProduct = () => {
     files.forEach(file => {
       const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
       if (!validTypes.includes(file.type)) {
-        alert(`Skipping ${file.name}: Invalid file type. Please upload JPEG, PNG, WebP, or GIF files.`);
         return;
       }
 
       if (file.size > 10 * 1024 * 1024) {
-        alert(`Skipping ${file.name}: File size should be less than 10MB`);
         return;
       }
 
@@ -1464,25 +1629,14 @@ const AddProduct = () => {
     });
 
     // Validate category attributes
-    const selectedCategories = categoryLevels
-      .filter(level => level.selectedCategory)
-      .map(level => level.selectedCategory);
-
-    selectedCategories.forEach(category => {
-      if (categoryAttributes[category._id]) {
-        categoryAttributes[category._id].forEach((attr, index) => {
-          if (attr.isRequired) {
-            const fieldName = `category_${category._id}_attr_${index}`;
-            const fieldValue = form.specifications?.[fieldName] || '';
-            
-            if (!fieldValue || fieldValue.trim() === '') {
-              newErrors[fieldName] = `${attr.name} is required`;
-              isValid = false;
-            }
-          }
-        });
-      }
-    });
+    if (form.categoryAttributes && form.categoryAttributes.length > 0) {
+      form.categoryAttributes.forEach((attr, index) => {
+        if (attr.isRequired && (!attr.value || attr.value.trim() === '')) {
+          newErrors[`category_attr_${index}`] = `${attr.attributeName} is required`;
+          isValid = false;
+        }
+      });
+    }
 
     // Validate variants for variable products
     if (form.productType === 'variable') {
@@ -1568,6 +1722,29 @@ const AddProduct = () => {
         formData.append('categoryHierarchy', JSON.stringify(form.categoryHierarchy));
       }
 
+      // Add category attributes
+      if (form.categoryAttributes && form.categoryAttributes.length > 0) {
+        // Filter out attributes with empty values
+        const validAttributes = form.categoryAttributes.filter(
+          attr => attr.value !== undefined && attr.value !== null && attr.value !== ''
+        );
+        
+        if (validAttributes.length > 0) {
+          // Format attributes for backend
+          const formattedAttributes = validAttributes.map(attr => ({
+            attributeId: attr.attributeId,
+            attributeName: attr.attributeName,
+            label: attr.label || attr.attributeName,
+            type: attr.type || 'text',
+            value: attr.value,
+            options: attr.options || [],
+            unit: attr.unit || ''
+          }));
+          
+          formData.append('categoryAttributes', JSON.stringify(formattedAttributes));
+        }
+      }
+
       // Add specifications (excluding category attributes)
       const cleanSpecifications = { ...form.specifications };
       Object.keys(cleanSpecifications).forEach(key => {
@@ -1615,37 +1792,6 @@ const AddProduct = () => {
       
       formData.append('specifications', JSON.stringify(finalSpecifications));
 
-      // Add category attributes
-      const selectedCategories = categoryLevels
-        .filter(level => level.selectedCategory)
-        .map(level => level.selectedCategory);
-
-      const categoryAttributesData = {};
-      selectedCategories.forEach(category => {
-        if (categoryAttributes[category._id]) {
-          categoryAttributesData[category._id] = [];
-          categoryAttributes[category._id].forEach((attr, index) => {
-            const fieldName = `category_${category._id}_attr_${index}`;
-            const fieldValue = form.specifications?.[fieldName];
-            if (fieldValue !== undefined && fieldValue !== null && fieldValue !== '') {
-              categoryAttributesData[category._id].push({
-                name: attr.name,
-                value: String(fieldValue).trim(),
-                type: attr.type
-              });
-            }
-          });
-          
-          if (categoryAttributesData[category._id].length === 0) {
-            delete categoryAttributesData[category._id];
-          }
-        }
-      });
-
-      if (Object.keys(categoryAttributesData).length > 0) {
-        formData.append('categoryAttributes', JSON.stringify(categoryAttributesData));
-      }
-
       // Add highlights
       const validHighlights = highlights.filter(h => h && h.trim() !== '');
       if (validHighlights.length > 0) {
@@ -1666,7 +1812,7 @@ const AddProduct = () => {
 
       // Add gallery images
       galleryFiles.forEach((file, index) => {
-        formData.append('galleryImages', file);
+        formData.append('gallery', file);
       });
 
       // For existing gallery images, add them as JSON array
@@ -1747,7 +1893,6 @@ const AddProduct = () => {
       }
 
       if (response.data.success) {
-        alert(`Product ${isEditMode ? 'updated' : 'created'} successfully!`);
         navigate('/dashboard/products');
       }
     } catch (error) {
@@ -1766,8 +1911,6 @@ const AddProduct = () => {
       } else {
         errorMessage = error.message || errorMessage;
       }
-      
-      alert(errorMessage);
     } finally {
       setSubmitting(false);
     }

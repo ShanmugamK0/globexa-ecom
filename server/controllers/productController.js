@@ -494,11 +494,55 @@ export const createProduct = async (req, res) => {
       shippingClass: data.specifications?.shippingClass || 'standard'
     };
 
-    /* =========================
-       HANDLE CATEGORY ATTRIBUTES
+        /* =========================
+      CATEGORY ATTRIBUTES PROCESSING
     ========================= */
-    if (data.categoryAttributes && Object.keys(data.categoryAttributes).length > 0) {
-      productData.categoryAttributes = data.categoryAttributes;
+    if (data.categoryAttributes) {
+      let processedAttributes = [];
+      
+      // Handle object format
+      if (typeof data.categoryAttributes === 'object' && !Array.isArray(data.categoryAttributes)) {
+        for (const [key, attrData] of Object.entries(data.categoryAttributes)) {
+          if (attrData && attrData.attributeId && attrData.attributeName) {
+            processedAttributes.push({
+              attributeId: attrData.attributeId,
+              attributeName: attrData.attributeName,
+              label: attrData.label || attrData.attributeName, // Use label or fallback to attributeName
+              type: attrData.type || 'text',
+              value: attrData.value,
+              options: attrData.options || []
+            });
+          }
+        }
+      } 
+      // Handle array format
+      else if (Array.isArray(data.categoryAttributes)) {
+        processedAttributes = data.categoryAttributes.map(attr => ({
+          attributeId: attr.attributeId,
+          attributeName: attr.attributeName,
+          label: attr.label || attr.attributeName, // Use label or fallback to attributeName
+          type: attr.type || 'text',
+          value: attr.value,
+          options: attr.options || [],
+          unit: attr.unit || ''
+        }));
+      }
+      
+      // Validate required fields
+      const invalidAttributes = processedAttributes.filter(
+        attr => !attr.attributeId || !attr.attributeName || attr.value === undefined
+      );
+      
+      if (invalidAttributes.length > 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Category attributes must have attributeId, attributeName, and value'
+        });
+      }
+      
+      productData.categoryAttributes = processedAttributes;
+    } else {
+      productData.categoryAttributes = [];
     }
 
     /* =========================
@@ -597,45 +641,27 @@ export const updateProduct = async (req, res) => {
     /* =========================
        PARSE JSON FIELDS
     ========================= */
-    try {
-      if (typeof data.specifications === 'string') {
-        data.specifications = JSON.parse(data.specifications || '{}');
-      } else if (!data.specifications) {
-        data.specifications = {};
-      }
-    } catch (err) {
-      // Keep existing specifications if parsing fails
-      delete data.specifications;
-    }
+    const jsonFields = [
+      'specifications',
+      'variants',
+      'highlights',
+      'categoryHierarchy',
+      'categoryAttributes',
+      'gallery'
+    ];
 
-    try {
-      if (typeof data.variants === 'string') {
-        data.variants = JSON.parse(data.variants || '[]');
-      } else if (!data.variants) {
-        data.variants = [];
+    for (const field of jsonFields) {
+      if (data[field] !== undefined) {
+        try {
+          if (typeof data[field] === 'string') {
+            data[field] = JSON.parse(data[field] || (field === 'specifications' ? '{}' : '[]'));
+          }
+        } catch (err) {
+          console.warn(`Failed to parse ${field}:`, err.message);
+          // Keep existing data if parsing fails
+          delete data[field];
+        }
       }
-    } catch (err) {
-      delete data.variants;
-    }
-
-    try {
-      if (typeof data.highlights === 'string') {
-        data.highlights = JSON.parse(data.highlights || '[]');
-      } else if (!data.highlights) {
-        data.highlights = [];
-      }
-    } catch (err) {
-      delete data.highlights;
-    }
-
-    try {
-      if (typeof data.categoryHierarchy === 'string') {
-        data.categoryHierarchy = JSON.parse(data.categoryHierarchy || '[]');
-      } else if (!data.categoryHierarchy) {
-        data.categoryHierarchy = [];
-      }
-    } catch (err) {
-      delete data.categoryHierarchy;
     }
 
     /* =========================
@@ -719,6 +745,65 @@ export const updateProduct = async (req, res) => {
     }
 
     /* =========================
+       CATEGORY ATTRIBUTES HANDLING
+    ========================= */
+    if (data.categoryAttributes !== undefined) {
+      // If category is being changed, we need to handle attributes differently
+      if (data.category && data.category !== product.category.toString()) {
+        // Category changed - let the pre-save middleware handle attribute population
+        data.categoryAttributes = undefined; // Clear so middleware can repopulate
+      } else if (Array.isArray(data.categoryAttributes)) {
+        // Process category attributes array
+        const processedAttributes = [];
+        
+        for (const attr of data.categoryAttributes) {
+          if (attr.attributeId && attr.attributeName && attr.value !== undefined) {
+            processedAttributes.push({
+              attributeId: attr.attributeId,
+              attributeName: attr.attributeName,
+              label: attr.label || attr.attributeName,
+              type: attr.type || 'text',
+              value: attr.value,
+              options: attr.options || [],
+              unit: attr.unit || '',
+              updatedAt: new Date()
+            });
+          }
+        }
+        
+        // Validate required attributes if category hasn't changed
+        if (data.category === undefined || data.category === product.category.toString()) {
+          const category = await Category.findById(product.category);
+          if (category && category.attributes) {
+            const requiredAttributes = category.attributes.filter(attr => attr.isRequired);
+            
+            for (const reqAttr of requiredAttributes) {
+              const providedAttr = processedAttributes.find(
+                attr => attr.attributeId.toString() === reqAttr._id.toString()
+              );
+              
+              if (!providedAttr || 
+                  providedAttr.value === null || 
+                  providedAttr.value === undefined || 
+                  (typeof providedAttr.value === 'string' && providedAttr.value.trim() === '') ||
+                  (Array.isArray(providedAttr.value) && providedAttr.value.length === 0)) {
+                return res.status(400).json({
+                  success: false,
+                  message: `Required attribute "${reqAttr.name}" is missing or empty`
+                });
+              }
+            }
+          }
+        }
+        
+        data.categoryAttributes = processedAttributes;
+      } else if (data.categoryAttributes === null || data.categoryAttributes.length === 0) {
+        // Clear attributes
+        data.categoryAttributes = [];
+      }
+    }
+
+    /* =========================
        VALIDATE TAX IF PROVIDED
     ========================= */
     if (data.tax) {
@@ -759,6 +844,30 @@ export const updateProduct = async (req, res) => {
     }
 
     /* =========================
+       VALIDATE BRAND IF PROVIDED
+    ========================= */
+    if (data.brand) {
+      if (data.brand.toString().trim() === '') {
+        data.brand = null;
+      } else {
+        if (!mongoose.Types.ObjectId.isValid(data.brand)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Invalid brand ID'
+          });
+        }
+
+        const brandExists = await Brand.findById(data.brand);
+        if (!brandExists) {
+          return res.status(404).json({
+            success: false,
+            message: 'Brand not found'
+          });
+        }
+      }
+    }
+
+    /* =========================
        HANDLE IMAGE UPDATES
     ========================= */
     if (req.files) {
@@ -784,7 +893,7 @@ export const updateProduct = async (req, res) => {
     if (data.productType === 'variable' || product.productType === 'variable') {
       if (data.variants && Array.isArray(data.variants)) {
         // Validate variant SKUs are unique
-        const variantSkus = data.variants.map(v => v.variantSku);
+        const variantSkus = data.variants.map(v => v.variantSku).filter(Boolean);
         const uniqueSkus = new Set(variantSkus);
         if (variantSkus.length !== uniqueSkus.size) {
           return res.status(400).json({
@@ -795,27 +904,37 @@ export const updateProduct = async (req, res) => {
 
         // Check for duplicate variant SKUs in other products
         for (const variant of data.variants) {
-          const existingVariant = await Product.findOne({
-            'variants.variantSku': variant.variantSku,
-            _id: { $ne: id }
-          });
-          
-          if (existingVariant) {
-            return res.status(400).json({
-              success: false,
-              message: `Variant SKU ${variant.variantSku} already exists in another product`
+          if (variant.variantSku) {
+            const existingVariant = await Product.findOne({
+              'variants.variantSku': variant.variantSku,
+              _id: { $ne: id }
             });
+            
+            if (existingVariant) {
+              return res.status(400).json({
+                success: false,
+                message: `Variant SKU ${variant.variantSku} already exists in another product`
+              });
+            }
           }
         }
 
         // Process variant data
         data.variants = data.variants.map(variant => ({
-          ...variant,
+          variantSku: variant.variantSku,
+          variantName: variant.variantName,
+          color: variant.color,
+          size: variant.size,
+          storage: variant.storage,
+          ram: variant.ram,
+          material: variant.material,
           price: Number(variant.price || 0),
-          discountedPrice: Number(variant.discountedPrice || variant.price || 0),
+          discountedPrice: variant.discountedPrice ? Number(variant.discountedPrice) : undefined,
           stockQuantity: Number(variant.stockQuantity || 0),
+          images: variant.images || [],
+          thumbnail: variant.thumbnail,
           isDefault: variant.isDefault === 'true' || variant.isDefault === true,
-          isActive: variant.isActive === 'true' || variant.isActive !== false
+          isActive: variant.isActive !== false
         }));
       }
     }
@@ -823,43 +942,75 @@ export const updateProduct = async (req, res) => {
     /* =========================
        CONVERT BOOLEAN FIELDS
     ========================= */
-    if (data.manageStock !== undefined) {
-      data.manageStock = data.manageStock === 'true' || data.manageStock === true;
-    }
-
-    if (data.isFeatured !== undefined) {
-      data.isFeatured = data.isFeatured === 'true' || data.isFeatured === true;
-    }
-
-    if (data.isOnSale !== undefined) {
-      data.isOnSale = data.isOnSale === 'true' || data.isOnSale === true;
-    }
+    const booleanFields = ['manageStock', 'isFeatured', 'isOnSale', 'isReturnable'];
+    booleanFields.forEach(field => {
+      if (data[field] !== undefined) {
+        data[field] = data[field] === 'true' || data[field] === true;
+      }
+    });
 
     /* =========================
        SAFELY CONVERT NUMBER FIELDS
     ========================= */
-    if (data.sellingPrice !== undefined) {
-      const numValue = parseFloat(data.sellingPrice);
-      data.sellingPrice = isNaN(numValue) ? product.sellingPrice : numValue;
-    }
+    const numberFields = [
+      'basePrice',
+      'sellingPrice',
+      'compareAtPrice',
+      'stockQuantity',
+      'weight',
+      'returnWindow'
+    ];
 
-    if (data.basePrice !== undefined) {
-      const numValue = parseFloat(data.basePrice);
-      data.basePrice = isNaN(numValue) ? product.basePrice : numValue;
-    }
-
-    if (data.compareAtPrice !== undefined) {
-      if (data.compareAtPrice === '' || data.compareAtPrice === null) {
-        data.compareAtPrice = null;
-      } else {
-        const numValue = parseFloat(data.compareAtPrice);
-        data.compareAtPrice = isNaN(numValue) ? product.compareAtPrice : numValue;
+    numberFields.forEach(field => {
+      if (data[field] !== undefined) {
+        if (field === 'compareAtPrice' && (data[field] === '' || data[field] === null)) {
+          data[field] = null;
+        } else {
+          const numValue = parseFloat(data[field]);
+          if (!isNaN(numValue)) {
+            data[field] = field === 'returnWindow' ? Math.max(0, numValue) : Math.max(0, numValue);
+          } else {
+            delete data[field];
+          }
+        }
       }
+    });
+
+    // Handle dimensions separately
+    if (data.dimensions) {
+      const dimensions = {};
+      if (data.dimensions.length) dimensions.length = parseFloat(data.dimensions.length) || 0;
+      if (data.dimensions.width) dimensions.width = parseFloat(data.dimensions.width) || 0;
+      if (data.dimensions.height) dimensions.height = parseFloat(data.dimensions.height) || 0;
+      data.dimensions = dimensions;
     }
 
-    if (data.stockQuantity !== undefined) {
-      const numValue = parseFloat(data.stockQuantity);
-      data.stockQuantity = isNaN(numValue) ? product.stockQuantity : numValue;
+    /* =========================
+       VALIDATE PRODUCT TYPE CHANGES
+    ========================= */
+    if (data.productType && data.productType !== product.productType) {
+      // If changing from variable to simple, need to handle variants
+      if (product.productType === 'variable' && data.productType === 'simple') {
+        if (product.variants && product.variants.length > 0) {
+          // Use the default variant's data for simple product
+          const defaultVariant = product.variants.find(v => v.isDefault) || product.variants[0];
+          if (defaultVariant) {
+            data.price = defaultVariant.price;
+            data.stockQuantity = defaultVariant.stockQuantity;
+          }
+        }
+        data.variants = []; // Clear variants for simple product
+      }
+      
+      // If changing from simple to variable, require variants
+      if (product.productType === 'simple' && data.productType === 'variable') {
+        if (!data.variants || !Array.isArray(data.variants) || data.variants.length === 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'Variable products must have at least one variant'
+          });
+        }
+      }
     }
 
     /* =========================
@@ -872,7 +1023,8 @@ export const updateProduct = async (req, res) => {
        RESPONSE
     ========================= */
     const updatedProduct = await Product.findById(id)
-      .populate(productPopulate);
+      .populate('brand category tax discount')
+      .populate('categoryAttributes.attributeId', 'name type values unit isRequired');
 
     res.json({
       success: true,
@@ -886,7 +1038,7 @@ export const updateProduct = async (req, res) => {
       const field = Object.keys(error.keyPattern)[0];
       return res.status(400).json({
         success: false,
-        message: `${field === 'slug' ? 'Slug' : 'SKU'} already exists`
+        message: `${field === 'slug' ? 'Slug' : field === 'mainSku' ? 'SKU' : field} already exists`
       });
     }
 
@@ -1017,8 +1169,81 @@ export const getAllProducts = async (req, res) => {
 
     const total = await Product.countDocuments(query);
 
-    // Convert to objects with virtuals
-    const productsWithVirtuals = products.map(product => product.toObject());
+    // Convert to objects with virtuals and handle attribute serialization
+    const productsWithVirtuals = products.map(product => {
+      const productObj = product.toObject();
+      
+      // Handle categoryAttributes serialization - KEEP ALL METADATA
+      if (productObj.categoryAttributes) {
+        // If it's a Map
+        if (productObj.categoryAttributes instanceof Map) {
+          const attributesObj = {};
+          for (const [key, value] of productObj.categoryAttributes.entries()) {
+            // Keep the entire object structure including type, label, etc.
+            if (value && typeof value === 'object') {
+              // Convert to plain object if it's a Mongoose document
+              attributesObj[key] = value.toObject ? value.toObject() : { ...value };
+            } else {
+              attributesObj[key] = value;
+            }
+          }
+          productObj.categoryAttributes = attributesObj;
+        } 
+        // If it's an object
+        else if (typeof productObj.categoryAttributes === 'object') {
+          const attributesObj = {};
+          for (const [key, value] of Object.entries(productObj.categoryAttributes)) {
+            if (value && typeof value === 'object') {
+              // Convert to plain object if it's a Mongoose document
+              attributesObj[key] = value.toObject ? value.toObject() : { ...value };
+            } else {
+              attributesObj[key] = value;
+            }
+          }
+          productObj.categoryAttributes = attributesObj;
+        }
+      }
+      
+      // Handle attributes serialization
+      if (productObj.attributes) {
+        if (productObj.attributes instanceof Map) {
+          const attributesObj = {};
+          for (const [key, value] of productObj.attributes.entries()) {
+            if (value && typeof value === 'object') {
+              attributesObj[key] = value.toObject ? value.toObject() : { ...value };
+            } else {
+              attributesObj[key] = value;
+            }
+          }
+          productObj.attributes = attributesObj;
+        } else if (typeof productObj.attributes === 'object') {
+          const attributesObj = {};
+          for (const [key, value] of Object.entries(productObj.attributes)) {
+            if (value && typeof value === 'object') {
+              attributesObj[key] = value.toObject ? value.toObject() : { ...value };
+            } else {
+              attributesObj[key] = value;
+            }
+          }
+          productObj.attributes = attributesObj;
+        }
+      }
+      
+      // If you want to ensure both fields have the same structure for frontend compatibility
+      if (!productObj.categoryAttributes || Object.keys(productObj.categoryAttributes).length === 0) {
+        if (productObj.attributes && Object.keys(productObj.attributes).length > 0) {
+          productObj.categoryAttributes = { ...productObj.attributes };
+        }
+      } else if (!productObj.attributes || Object.keys(productObj.attributes).length === 0) {
+        if (productObj.categoryAttributes && Object.keys(productObj.categoryAttributes).length > 0) {
+          productObj.attributes = { ...productObj.categoryAttributes };
+        }
+      }
+
+      return productObj;
+    });
+
+    console.log('Get All Products Query:', productsWithVirtuals);
 
     res.json({
       success: true,
@@ -1040,7 +1265,7 @@ export const getAllProducts = async (req, res) => {
 };
 
 /* =========================
-   GET PRODUCT BY ID
+   GET SINGLE PRODUCT BY ID
 ========================= */
 export const getProductById = async (req, res) => {
   try {
@@ -1053,7 +1278,8 @@ export const getProductById = async (req, res) => {
       });
     }
 
-    const product = await Product.findById(id).populate(productPopulate);
+    const product = await Product.findById(id)
+      .populate(productPopulate);
 
     if (!product) {
       return res.status(404).json({
@@ -1062,16 +1288,115 @@ export const getProductById = async (req, res) => {
       });
     }
 
-    // Increment view count
-    product.viewCount += 1;
-    await product.save();
+    // Convert to object with virtuals
+    const productData = product.toObject();
+    
+    // Handle categoryAttributes serialization - KEEP ALL METADATA
+    if (productData.categoryAttributes) {
+      // If it's a Map
+      if (productData.categoryAttributes instanceof Map) {
+        const attributesObj = {};
+        for (const [key, value] of productData.categoryAttributes.entries()) {
+          // Keep the entire object structure
+          if (value && typeof value === 'object') {
+            // Convert to plain object if it's a Mongoose document
+            attributesObj[key] = value.toObject ? value.toObject() : { ...value };
+          } else {
+            attributesObj[key] = value;
+          }
+        }
+        productData.categoryAttributes = attributesObj;
+      } 
+      // If it's already an object
+      else if (typeof productData.categoryAttributes === 'object') {
+        const attributesObj = {};
+        for (const [key, value] of Object.entries(productData.categoryAttributes)) {
+          // Keep the entire object structure
+          if (value && typeof value === 'object') {
+            attributesObj[key] = value.toObject ? value.toObject() : { ...value };
+          } else {
+            attributesObj[key] = value;
+          }
+        }
+        productData.categoryAttributes = attributesObj;
+      }
+    }
+    
+    // Handle attributes serialization if it's a Map
+    if (productData.attributes) {
+      if (productData.attributes instanceof Map) {
+        const attributesObj = {};
+        for (const [key, value] of productData.attributes.entries()) {
+          if (value && typeof value === 'object') {
+            attributesObj[key] = value.toObject ? value.toObject() : { ...value };
+          } else {
+            attributesObj[key] = value;
+          }
+        }
+        productData.attributes = attributesObj;
+      } else if (typeof productData.attributes === 'object') {
+        // Ensure plain objects are properly handled
+        const attributesObj = {};
+        for (const [key, value] of Object.entries(productData.attributes)) {
+          if (value && typeof value === 'object') {
+            attributesObj[key] = value.toObject ? value.toObject() : { ...value };
+          } else {
+            attributesObj[key] = value;
+          }
+        }
+        productData.attributes = attributesObj;
+      }
+    }
+    
+    // Ensure both fields have proper data for frontend
+    // If categoryAttributes exists but has object definitions without values,
+    // merge with values from attributes field
+    if (productData.categoryAttributes && Object.keys(productData.categoryAttributes).length > 0) {
+      // Check if categoryAttributes has definition objects (with type, values properties)
+      const hasDefinitionObjects = Object.values(productData.categoryAttributes).some(
+        v => v && typeof v === 'object' && v.type && v.values
+      );
+      
+      if (hasDefinitionObjects && productData.attributes && Object.keys(productData.attributes).length > 0) {
+        // Merge attribute values into definition objects
+        Object.keys(productData.categoryAttributes).forEach(key => {
+          const attrDef = productData.categoryAttributes[key];
+          if (attrDef && typeof attrDef === 'object' && attrDef.type) {
+            // Get value from attributes field
+            const attrValue = productData.attributes[key];
+            if (attrValue !== undefined) {
+              attrDef.value = attrValue;
+            }
+          }
+        });
+      }
+    }
+    
+    // If categoryAttributes is empty but attributes has data, copy it
+    if ((!productData.categoryAttributes || Object.keys(productData.categoryAttributes).length === 0) &&
+        productData.attributes && Object.keys(productData.attributes).length > 0) {
+      productData.categoryAttributes = { ...productData.attributes };
+    }
+    
+    // If attributes is empty but categoryAttributes has data, copy it
+    if ((!productData.attributes || Object.keys(productData.attributes).length === 0) &&
+        productData.categoryAttributes && Object.keys(productData.categoryAttributes).length > 0) {
+      productData.attributes = { ...productData.categoryAttributes };
+    }
 
-    res.json({ 
-      success: true, 
-      data: product.toObject()
+    console.log('FINAL Product Data for Edit:', {
+      id: productData._id,
+      title: productData.title,
+      categoryAttributes: productData.categoryAttributes,
+      attributes: productData.attributes
+    });
+
+    res.json({
+      success: true,
+      data: productData
     });
   } catch (error) {
-    console.error('Get Product By ID Error:', error);
+    console.error('Get Product Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to fetch product'
