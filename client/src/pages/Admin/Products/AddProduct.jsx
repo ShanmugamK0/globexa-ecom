@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { FaHome, FaAngleRight, FaSave, FaTimes } from 'react-icons/fa';
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 
 const AddProduct = () => {
   const { id } = useParams();
@@ -51,7 +53,7 @@ const AddProduct = () => {
     }
   ]);
 
-  // Form state - UPDATED with categoryAttributes
+  // Form state
   const [form, setForm] = useState({
     // Basic Info
     title: '',
@@ -64,7 +66,7 @@ const AddProduct = () => {
     parentCategory: '',
     categoryHierarchy: [],
     
-    // NEW: Category Attributes
+    // Category Attributes
     categoryAttributes: [],
     
     // Tax & HSN
@@ -117,6 +119,42 @@ const AddProduct = () => {
   const [mainImagePreview, setMainImagePreview] = useState('');
   const [galleryPreviews, setGalleryPreviews] = useState([]);
 
+  // Toast notification configuration
+  const notify = {
+    success: (message) => toast.success(message, {
+      position: "top-right",
+      autoClose: 3000,
+      hideProgressBar: false,
+      closeOnClick: true,
+      pauseOnHover: true,
+      draggable: true,
+    }),
+    error: (message) => toast.error(message, {
+      position: "top-right",
+      autoClose: 5000,
+      hideProgressBar: false,
+      closeOnClick: true,
+      pauseOnHover: true,
+      draggable: true,
+    }),
+    warning: (message) => toast.warning(message, {
+      position: "top-right",
+      autoClose: 4000,
+      hideProgressBar: false,
+      closeOnClick: true,
+      pauseOnHover: true,
+      draggable: true,
+    }),
+    info: (message) => toast.info(message, {
+      position: "top-right",
+      autoClose: 3000,
+      hideProgressBar: false,
+      closeOnClick: true,
+      pauseOnHover: true,
+      draggable: true,
+    }),
+  };
+
   /* ================= FETCH ALL INITIAL DATA ================= */
   useEffect(() => {
     const fetchAllData = async () => {
@@ -157,8 +195,19 @@ const AddProduct = () => {
         if (isEditMode) {
           await fetchProduct();
         }
+        
+        notify.success('Data loaded successfully!');
       } catch (error) {
         console.error('Error fetching data:', error);
+        let errorMessage = 'Failed to load initial data. ';
+        
+        if (error.response) {
+          errorMessage += error.response.data?.message || 'Please check your connection.';
+        } else if (error.request) {
+          errorMessage = 'Unable to connect to server. Please check your connection.';
+        }
+        
+        notify.error(errorMessage);
       } finally {
         setLoading(false);
       }
@@ -191,7 +240,7 @@ const AddProduct = () => {
           category: product.category?._id || product.category || '',
           parentCategory: product.parentCategory || '',
           categoryHierarchy: product.categoryHierarchy || [],
-          categoryAttributes: product.categoryAttributes || [], // NEW: Load category attributes
+          categoryAttributes: product.categoryAttributes || [],
           hsnCode: product.hsnCode || '',
           tax: product.tax?._id || product.tax || '',
           discount: product.discount?._id || product.discount || '',
@@ -227,7 +276,6 @@ const AddProduct = () => {
 
         // Set main image preview
         if (product.mainImage) {
-          // Check if it's already a full URL or a path
           if (product.mainImage.startsWith('http')) {
             setMainImagePreview(product.mainImage);
           } else {
@@ -241,7 +289,6 @@ const AddProduct = () => {
         setGalleryFiles([]);
         
         if (product.gallery && product.gallery.length > 0) {
-          // Create previews for existing gallery images
           const existingGalleryPreviews = product.gallery.map(img => {
             if (img.url && img.url.startsWith('http')) {
               return img.url;
@@ -305,11 +352,9 @@ const AddProduct = () => {
         } else if (product.category) {
           // If no hierarchy but category exists, try to build it
           try {
-            // Fetch category details to get hierarchy
             const categoryResponse = await axios.get(`http://localhost:8000/api/categories/${product.category}`);
             if (categoryResponse.data.success) {
               const category = categoryResponse.data.data;
-              // Build simple hierarchy
               const simpleHierarchy = [{
                 categoryId: category._id,
                 name: category.name,
@@ -322,6 +367,8 @@ const AddProduct = () => {
             console.warn('Could not fetch category details:', error);
           }
         }
+        
+        notify.success('Product data loaded successfully!');
       }
     } catch (error) {
       console.error('Error fetching product:', error);
@@ -337,7 +384,11 @@ const AddProduct = () => {
       } else if (error.request) {
         errorMessage = 'No response from server. Please check your connection.';
       }
-      navigate('/dashboard/products');
+      
+      notify.error(errorMessage);
+      setTimeout(() => {
+        navigate('/dashboard/products');
+      }, 2000);
     } finally {
       setFetching(false);
     }
@@ -388,7 +439,7 @@ const AddProduct = () => {
             categoryId: category._id,
             name: category.name,
             slug: category.slug,
-            level: category.level, // Use the ACTUAL level from category data
+            level: category.level,
             categoryData: category
           });
         }
@@ -428,7 +479,7 @@ const AddProduct = () => {
           selectedCategory: category,
           categories: categoriesToShow,
           loading: false,
-          isVisible: false, // Hide all levels in edit mode
+          isVisible: false,
           isLeaf: isLeafCategory
         });
         
@@ -450,10 +501,8 @@ const AddProduct = () => {
               
               // Process product's category attributes
               if (Array.isArray(productData.categoryAttributes)) {
-                // It's already an array from backend
                 productData.categoryAttributes.forEach(attr => {
                   if (attr.attributeId) {
-                    // Find matching attribute in category
                     const matchingAttr = category.attributes.find(
                       catAttr => catAttr._id === attr.attributeId
                     );
@@ -473,10 +522,8 @@ const AddProduct = () => {
                   }
                 });
               } else if (typeof productData.categoryAttributes === 'object') {
-                // It's an object (transformed by backend)
                 Object.values(productData.categoryAttributes).forEach(attr => {
                   if (attr.attributeId) {
-                    // Find matching attribute in category
                     const matchingAttr = category.attributes.find(
                       catAttr => catAttr._id === attr.attributeId || 
                                 catAttr.name === attr.attributeName
@@ -497,7 +544,6 @@ const AddProduct = () => {
                   }
                 });
               }
-              // Update form with loaded attributes
               setForm(prev => ({
                 ...prev,
                 categoryAttributes: initialAttributes
@@ -553,7 +599,7 @@ const AddProduct = () => {
             categoryId: cat._id,
             name: cat.name,
             slug: cat.slug,
-            level: cat.level // Use the actual level from category
+            level: cat.level
           }));
 
           setForm(prev => ({
@@ -566,6 +612,7 @@ const AddProduct = () => {
       }
     } catch (error) {
       console.error('Error processing category hierarchy:', error);
+      notify.error('Failed to process category hierarchy');
     }
   };
 
@@ -600,11 +647,14 @@ const AddProduct = () => {
       setCategoryAttributes(newCategoryAttributes);
       
       updateFormCategory(updatedLevels.filter(l => l.selectedCategory));
+      
+      notify.info('Category selection cleared.');
       return;
     }
 
     const selectedCategory = findCategoryById(categoryId);
     if (!selectedCategory) {
+      notify.error('Selected category not found.');
       return;
     }
 
@@ -614,17 +664,14 @@ const AddProduct = () => {
     // Check if this is a leaf category (no subcategories)
     const isLeafCategory = subCategories.length === 0;
 
-    // Update category levels: 
-    // 1. Keep all previous levels but hide their dropdowns
-    // 2. Show current level as selected (with dropdown hidden)
-    // 3. If not leaf, show next level dropdown
+    // Update category levels
     const updatedLevels = [...categoryLevels];
     
     // Update current level with selected category
     updatedLevels[levelIndex] = {
       ...updatedLevels[levelIndex],
       selectedCategory,
-      isVisible: false, // Hide current level dropdown after selection
+      isVisible: false,
       isLeaf: isLeafCategory
     };
 
@@ -635,35 +682,30 @@ const AddProduct = () => {
 
     // Add next level if not leaf
     if (!isLeafCategory) {
-      // Find the next visible index for the new level
       const nextVisibleIndex = levelIndex + 1;
       
-      // Check if we need to insert or update
       if (updatedLevels.length > nextVisibleIndex) {
-        // Update existing level
         updatedLevels[nextVisibleIndex] = {
           ...updatedLevels[nextVisibleIndex],
           name: `Sub Category ${nextVisibleIndex}`,
           selectedCategory: null,
           categories: subCategories,
           loading: false,
-          isVisible: true, // Show next level dropdown
+          isVisible: true,
           isLeaf: false
         };
       } else {
-        // Add new level
         updatedLevels.push({
           id: `level${nextVisibleIndex + 1}`,
           name: `Sub Category ${nextVisibleIndex}`,
           selectedCategory: null,
           categories: subCategories,
           loading: false,
-          isVisible: true, // Show next level dropdown
+          isVisible: true,
           isLeaf: false
         });
       }
     } else {
-      // If it's a leaf category, ensure no subsequent levels exist
       while (updatedLevels.length > levelIndex + 1) {
         updatedLevels.pop();
       }
@@ -680,16 +722,16 @@ const AddProduct = () => {
     
     // Load attributes ONLY for leaf category
     if (isLeafCategory) {
+      notify.success(`Selected leaf category: ${selectedCategory.name}`);
+      
       // Check if category has attributes
       if (selectedCategory.attributes && selectedCategory.attributes.length > 0) {
-        // Set category attributes
         setCategoryAttributes({
           [selectedCategory._id]: selectedCategory.attributes
         });
         
         // Initialize empty values for new attributes
         const initialAttributes = selectedCategory.attributes.map(attr => {
-          // Check if we already have this attribute in form
           const existingAttr = form.categoryAttributes?.find(
             ca => ca.attributeId === attr._id
           );
@@ -714,8 +756,11 @@ const AddProduct = () => {
           ...prev,
           categoryAttributes: initialAttributes
         }));
+        
+        if (selectedCategory.attributes.length > 0) {
+          notify.info(`Loaded ${selectedCategory.attributes.length} category attributes`);
+        }
       } else {
-        // No attributes for this category
         setCategoryAttributes({});
         setForm(prev => ({
           ...prev,
@@ -723,7 +768,6 @@ const AddProduct = () => {
         }));
       }
     } else {
-      // Clear category attributes if not leaf
       setCategoryAttributes({});
       setForm(prev => ({
         ...prev,
@@ -794,7 +838,6 @@ const AddProduct = () => {
 
     setCategoryAttributes({});
 
-    // Clear category attributes from form
     setForm(prev => ({
       ...prev,
       category: '',
@@ -807,6 +850,8 @@ const AddProduct = () => {
     if (errors.category) {
       setErrors(prev => ({ ...prev, category: '' }));
     }
+    
+    notify.info('Category selection reset. Please select a new category.');
   };
 
   /* ================= RENDER CATEGORY DROPDOWNS ================= */
@@ -837,7 +882,7 @@ const AddProduct = () => {
 
     return (
       <div className="category-selection-wrapper">
-        {/* Selected Categories Summary - Always show if there are selected categories */}
+        {/* Selected Categories Summary */}
         {selectedCategories.length > 0 && (
           <div className="selected-categories-summary mb-3 p-3 border rounded bg-light">
             <div className="d-flex justify-content-between align-items-center mb-2">
@@ -888,7 +933,7 @@ const AddProduct = () => {
           </div>
         )}
 
-        {/* Active Dropdown - Only show one at a time */}
+        {/* Active Dropdown */}
         {activeDropdownIndex !== -1 && (
           <div className="active-dropdown-section mb-4">
             <div className="category-dropdown-card p-3 border rounded">
@@ -958,7 +1003,7 @@ const AddProduct = () => {
           </div>
         )}
 
-        {/* Category Status - Show when leaf category is reached */}
+        {/* Category Status */}
         {isLeafReached ? (
           <div className="category-status-card card border-success mb-3">
             <div className="card-body p-3">
@@ -988,7 +1033,6 @@ const AddProduct = () => {
             </div>
           </div>
         ) : (
-          // Show selection guidance when no leaf category is reached yet
           <div className="category-guide mt-3 p-3 border rounded">
             <h6 className="border-bottom pb-2 mb-2">
               <i className="fas fa-chart-bar me-2"></i>
@@ -1019,7 +1063,7 @@ const AddProduct = () => {
           </div>
         )}
 
-        {/* Category Attributes - Only for leaf category */}
+        {/* Category Attributes */}
         {renderCategoryAttributes()}
 
         {/* Category validation error */}
@@ -1035,7 +1079,6 @@ const AddProduct = () => {
 
   /* ================= RENDER CATEGORY ATTRIBUTES ================= */
   const renderCategoryAttributes = () => {
-    // Get leaf category (last selected category that's marked as leaf)
     const leafCategory = categoryLevels.find(level => level.isLeaf && level.selectedCategory);
     
     if (!leafCategory || !leafCategory.selectedCategory) {
@@ -1073,7 +1116,6 @@ const AddProduct = () => {
             const attributeId = attr._id || attr.attributeId;
             const attributeName = attr.name || attr.attributeName;
             
-            // Find existing value from form.categoryAttributes
             const existingAttr = form.categoryAttributes?.find(
               ca => ca.attributeId === attributeId
             );
@@ -1111,7 +1153,6 @@ const AddProduct = () => {
     const attributeId = attr._id || attr.attributeId;
     const attributeName = attr.name || attr.attributeName;
     
-    // Find existing value from form.categoryAttributes
     const existingAttr = form.categoryAttributes?.find(
       ca => ca.attributeId === attributeId
     );
@@ -1124,7 +1165,6 @@ const AddProduct = () => {
         );
         
         if (existingIndex >= 0) {
-          // Update existing attribute
           const updatedAttributes = [...prev.categoryAttributes];
           updatedAttributes[existingIndex] = {
             ...updatedAttributes[existingIndex],
@@ -1137,7 +1177,6 @@ const AddProduct = () => {
             categoryAttributes: updatedAttributes
           };
         } else {
-          // Add new attribute
           const newAttribute = {
             attributeId: attributeId,
             attributeName: attributeName,
@@ -1277,7 +1316,6 @@ const AddProduct = () => {
       
       case 'category':
         if (!value && !showCategoryDropdowns) {
-          // If dropdowns are hidden but no category is selected
           error = 'Please select a category (click "Change Category" to select)';
         } else if (!value) {
           error = 'Please select a category (at least Main Category)';
@@ -1377,12 +1415,14 @@ const AddProduct = () => {
 
   const addHighlight = () => {
     setHighlights([...highlights, '']);
+    notify.info('Added new highlight field');
   };
 
   const removeHighlight = (index) => {
     if (highlights.length > 1) {
       const newHighlights = highlights.filter((_, i) => i !== index);
       setHighlights(newHighlights);
+      notify.info('Highlight removed');
     }
   };
 
@@ -1416,6 +1456,7 @@ const AddProduct = () => {
         isActive: true
       }
     ]);
+    notify.success('New variant added');
   };
 
   const removeVariant = (index) => {
@@ -1427,6 +1468,9 @@ const AddProduct = () => {
       }
       
       setVariants(newVariants);
+      notify.info('Variant removed');
+    } else {
+      notify.warning('Cannot remove the last variant');
     }
   };
 
@@ -1436,22 +1480,20 @@ const AddProduct = () => {
       isDefault: i === index
     }));
     setVariants(newVariants);
+    notify.success('Default variant updated');
   };
 
   /* ================= HANDLE DISCOUNT SELECTION WITH CALCULATION ================= */
   const handleDiscountChange = async (e) => {
     const { value } = e.target;
     
-    // Update form with discount ID
     setForm(prev => ({
       ...prev,
       discount: value
     }));
     
-    // If a discount is selected and we have base price, calculate new selling price
     if (value && form.basePrice) {
       try {
-        // Find the selected discount from discounts array
         const selectedDiscount = discounts.find(d => d._id === value);
         
         if (selectedDiscount) {
@@ -1459,32 +1501,30 @@ const AddProduct = () => {
           let calculatedPrice = basePrice;
           
           if (selectedDiscount.type === 'percentage') {
-            // Percentage discount
             calculatedPrice = basePrice - (basePrice * selectedDiscount.value / 100);
           } else if (selectedDiscount.type === 'fixed') {
-            // Fixed amount discount
             calculatedPrice = basePrice - selectedDiscount.value;
           }
           
-          // Ensure price doesn't go below 0
           calculatedPrice = Math.max(calculatedPrice, 0);
           
-          // Update selling price
           setForm(prev => ({
             ...prev,
             sellingPrice: calculatedPrice.toFixed(2)
           }));
           
-          // Also update the compare at price if it's empty or less than base price
           if (!form.compareAtPrice || parseFloat(form.compareAtPrice) < basePrice) {
             setForm(prev => ({
               ...prev,
               compareAtPrice: basePrice.toFixed(2)
             }));
           }
+          
+          notify.success(`Discount applied: ${selectedDiscount.type === 'percentage' ? `${selectedDiscount.value}%` : `₹${selectedDiscount.value}`}`);
         }
       } catch (error) {
         console.error('Error calculating discount:', error);
+        notify.error('Failed to apply discount');
       }
     }
   };
@@ -1492,11 +1532,15 @@ const AddProduct = () => {
   /* ================= CALCULATE DISCOUNT ================= */
   const calculateDiscount = () => {
     if (!form.discount || !form.basePrice) {
+      notify.warning('Please select a discount and set base price first');
       return;
     }
     
     const selectedDiscount = discounts.find(d => d._id === form.discount);
-    if (!selectedDiscount) return;
+    if (!selectedDiscount) {
+      notify.error('Selected discount not found');
+      return;
+    }
     
     const basePrice = parseFloat(form.basePrice);
     let calculatedPrice = basePrice;
@@ -1513,8 +1557,10 @@ const AddProduct = () => {
       ...prev,
       sellingPrice: calculatedPrice.toFixed(2),
       compareAtPrice: basePrice.toFixed(2),
-      isOnSale: true // Automatically mark as on sale
+      isOnSale: true
     }));
+    
+    notify.success('Discount calculated and applied');
   };
 
   /* ================= HANDLE MAIN IMAGE UPLOAD ================= */
@@ -1525,17 +1571,21 @@ const AddProduct = () => {
     // Validate file type
     const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     if (!validTypes.includes(file.type)) {
+      notify.error('Invalid file type. Please upload JPEG, PNG, WebP, or GIF images.');
       return;
     }
 
     // Validate file size (max 10MB)
     if (file.size > 10 * 1024 * 1024) {
+      notify.error('File size too large. Maximum size is 10MB.');
       return;
     }
 
     setImageFile(file);
     setMainImagePreview(URL.createObjectURL(file));
     setForm(prev => ({ ...prev, mainImage: '' }));
+    
+    notify.success('Main image uploaded successfully!');
     
     // Clear image error
     if (errors.mainImage || errors.imageFile) {
@@ -1552,32 +1602,50 @@ const AddProduct = () => {
     setImageFile(null);
     setMainImagePreview('');
     setForm(prev => ({ ...prev, mainImage: '' }));
+    notify.info('Main image removed');
   };
 
   /* ================= HANDLE GALLERY UPLOAD ================= */
   const handleGalleryUpload = (e) => {
     const files = Array.from(e.target.files);
     
+    if (files.length === 0) return;
+    
     // Validate each file
     const validFiles = [];
+    const invalidFiles = [];
+    
     files.forEach(file => {
       const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+      
       if (!validTypes.includes(file.type)) {
+        invalidFiles.push(file.name);
         return;
       }
 
       if (file.size > 10 * 1024 * 1024) {
+        invalidFiles.push(`${file.name} (too large)`);
         return;
       }
 
       validFiles.push(file);
     });
 
-    setGalleryFiles([...galleryFiles, ...validFiles]);
-    
-    // Create previews for new files
-    const newPreviews = validFiles.map(file => URL.createObjectURL(file));
-    setGalleryPreviews([...galleryPreviews, ...newPreviews]);
+    if (invalidFiles.length > 0) {
+      notify.warning(
+        `${invalidFiles.length} file(s) were rejected. Only JPEG, PNG, WebP, or GIF files under 10MB are allowed.`
+      );
+    }
+
+    if (validFiles.length > 0) {
+      setGalleryFiles([...galleryFiles, ...validFiles]);
+      
+      // Create previews for new files
+      const newPreviews = validFiles.map(file => URL.createObjectURL(file));
+      setGalleryPreviews([...galleryPreviews, ...newPreviews]);
+      
+      notify.success(`${validFiles.length} image(s) added to gallery`);
+    }
   };
 
   const removeGalleryFile = (index) => {
@@ -1585,6 +1653,7 @@ const AddProduct = () => {
     const newPreviews = galleryPreviews.filter((_, i) => i !== index);
     setGalleryFiles(newFiles);
     setGalleryPreviews(newPreviews);
+    notify.info('Gallery image removed');
   };
 
   /* ================= HANDLE BLUR ================= */
@@ -1669,6 +1738,8 @@ const AddProduct = () => {
     e.preventDefault();
 
     if (!validateForm()) {
+      notify.warning('Please fix the validation errors before submitting.');
+      
       const firstErrorField = document.querySelector('.is-invalid');
       if (firstErrorField) {
         firstErrorField.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1679,6 +1750,9 @@ const AddProduct = () => {
 
     try {
       setSubmitting(true);
+      
+      notify.info(isEditMode ? 'Updating product...' : 'Creating product...');
+      
       const formData = new FormData();
 
       // Add basic text fields
@@ -1724,13 +1798,11 @@ const AddProduct = () => {
 
       // Add category attributes
       if (form.categoryAttributes && form.categoryAttributes.length > 0) {
-        // Filter out attributes with empty values
         const validAttributes = form.categoryAttributes.filter(
           attr => attr.value !== undefined && attr.value !== null && attr.value !== ''
         );
         
         if (validAttributes.length > 0) {
-          // Format attributes for backend
           const formattedAttributes = validAttributes.map(attr => ({
             attributeId: attr.attributeId,
             attributeName: attr.attributeName,
@@ -1753,7 +1825,6 @@ const AddProduct = () => {
         }
       });
       
-      // Ensure all specification fields exist
       const defaultSpecifications = {
         weight: '',
         dimensions: { length: '', width: '', height: '' },
@@ -1768,7 +1839,6 @@ const AddProduct = () => {
         ...cleanSpecifications
       };
       
-      // Convert dimensions to numbers if they exist
       if (finalSpecifications.dimensions) {
         ['length', 'width', 'height'].forEach(dim => {
           if (finalSpecifications.dimensions[dim]) {
@@ -1778,13 +1848,11 @@ const AddProduct = () => {
         });
       }
       
-      // Convert weight to number if it exists
       if (finalSpecifications.weight) {
         const num = parseFloat(finalSpecifications.weight);
         finalSpecifications.weight = isNaN(num) ? '' : num;
       }
       
-      // Convert returnWindow to number
       if (finalSpecifications.returnWindow) {
         const num = parseInt(finalSpecifications.returnWindow);
         finalSpecifications.returnWindow = isNaN(num) ? 7 : num;
@@ -1798,15 +1866,12 @@ const AddProduct = () => {
         formData.append('highlights', JSON.stringify(validHighlights.map(h => h.trim())));
       }
 
-      // Add main image - Handle separately
+      // Add main image
       if (imageFile) {
-        // New uploaded file
         formData.append('mainImage', imageFile);
       } else if (form.mainImage && form.mainImage.trim() !== '') {
-        // Existing image URL
         formData.append('mainImage', form.mainImage.trim());
       } else if (mainImagePreview && !mainImagePreview.startsWith('blob:')) {
-        // If it's an existing image from server
         formData.append('mainImage', form.mainImage || '');
       }
 
@@ -1815,14 +1880,14 @@ const AddProduct = () => {
         formData.append('gallery', file);
       });
 
-      // For existing gallery images, add them as JSON array
+      // For existing gallery images
       if (galleryPreviews.some(preview => !preview.startsWith('blob:'))) {
         const existingGallery = galleryPreviews
           .filter(preview => !preview.startsWith('blob:'))
           .map(preview => ({ url: preview.replace('http://localhost:8000', '') }));
         
         if (existingGallery.length > 0) {
-          formData.append('existingGallery', JSON.stringify(existingGallery));
+          formData.append('gallery', JSON.stringify(existingGallery));
         }
       }
 
@@ -1831,7 +1896,6 @@ const AddProduct = () => {
         const processedVariants = variants.map(variant => {
           const processedVariant = { ...variant };
           
-          // Convert number fields
           const variantNumberFields = ['price', 'discountedPrice', 'stockQuantity'];
           variantNumberFields.forEach(field => {
             if (processedVariant[field] !== undefined && processedVariant[field] !== '') {
@@ -1846,16 +1910,13 @@ const AddProduct = () => {
             }
           });
           
-          // Ensure variantName is a string
           processedVariant.variantName = String(processedVariant.variantName || '').trim();
           processedVariant.variantSku = String(processedVariant.variantSku || '').trim();
           
-          // Convert other string fields
           ['color', 'size', 'storage', 'ram', 'material'].forEach(field => {
             processedVariant[field] = String(processedVariant[field] || '').trim();
           });
           
-          // Convert boolean fields
           processedVariant.isDefault = processedVariant.isDefault === true || processedVariant.isDefault === 'true';
           processedVariant.isActive = processedVariant.isActive !== false;
           
@@ -1893,7 +1954,15 @@ const AddProduct = () => {
       }
 
       if (response.data.success) {
-        navigate('/dashboard/products');
+        const successMessage = isEditMode 
+          ? 'Product updated successfully!'
+          : 'Product created successfully!';
+        
+        notify.success(successMessage);
+        
+        setTimeout(() => {
+          navigate('/dashboard/products');
+        }, 1500);
       }
     } catch (error) {
       console.error('Error saving product:', error);
@@ -1901,9 +1970,14 @@ const AddProduct = () => {
       
       if (error.response) {
         errorMessage = error.response.data?.message || error.response.data?.error || errorMessage;
-        console.error('Response error:', error.response.data);
         
-        if (error.response.data?.message?.includes('Cast to string failed')) {
+        if (error.response.data?.errors) {
+          const serverErrors = error.response.data.errors;
+          Object.keys(serverErrors).forEach(key => {
+            notify.error(`${key}: ${serverErrors[key]}`);
+          });
+          errorMessage = 'Please fix the errors highlighted above.';
+        } else if (error.response.data?.message?.includes('Cast to string failed')) {
           errorMessage = 'There was an issue with the image upload. Please check that you\'re not mixing image URLs and file uploads incorrectly.';
         }
       } else if (error.request) {
@@ -1911,6 +1985,8 @@ const AddProduct = () => {
       } else {
         errorMessage = error.message || errorMessage;
       }
+      
+      notify.error(errorMessage);
     } finally {
       setSubmitting(false);
     }
@@ -1974,6 +2050,20 @@ const AddProduct = () => {
 
   return (
     <div className="content-area" style={{ overflow: 'auto' }}>
+      {/* Toast Container */}
+      <ToastContainer
+        position="top-right"
+        autoClose={5000}
+        hideProgressBar={false}
+        newestOnTop={false}
+        closeOnClick
+        rtl={false}
+        pauseOnFocusLoss
+        draggable
+        pauseOnHover
+        theme="colored"
+      />
+      
       <div className="container-fluid">
         {/* Main Page Breadcrumbs */}
         <nav aria-label="breadcrumb" className="mb-3">
@@ -2244,7 +2334,6 @@ const AddProduct = () => {
                             min="0"
                             step="1"
                           />
-                          {/* Apply Discount Button */}
                           {form.discount && form.basePrice && (
                             <button
                               type="button"
@@ -2263,7 +2352,6 @@ const AddProduct = () => {
                           </div>
                         )}
                         
-                        {/* Discount Calculation Display */}
                         {form.discount && form.basePrice && form.sellingPrice && (
                           <div className="mt-1">
                             <small className="text-muted">
@@ -2323,13 +2411,13 @@ const AddProduct = () => {
                               className="btn btn-outline-danger"
                               onClick={() => {
                                 setForm(prev => ({ ...prev, discount: '', isOnSale: false }));
-                                // Reset selling price to base price
                                 if (form.basePrice) {
                                   setForm(prev => ({ 
                                     ...prev, 
                                     sellingPrice: form.basePrice 
                                   }));
                                 }
+                                notify.info('Discount removed');
                               }}
                               title="Remove discount"
                             >
