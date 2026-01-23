@@ -1,7 +1,25 @@
 import mongoose from 'mongoose';
 
 /* ======================================================
-   VARIANT SCHEMA
+   CATEGORY ATTRIBUTE VALUE SCHEMA
+====================================================== */
+const categoryAttributeValueSchema = new mongoose.Schema({
+  attributeId: { type: mongoose.Schema.Types.ObjectId },
+  attributeName: { type: String, required: true },
+  label: { 
+    type: String, 
+    default: function() {
+      return this.attributeName;
+    }
+  },
+  type: { type: String, enum: ['select', 'color', 'text', 'number', 'boolean', 'multi-select'] },
+  value: { type: mongoose.Schema.Types.Mixed },
+  options: { type: [mongoose.Schema.Types.Mixed] },
+  unit: { type: String, default: '' }
+}, { _id: false });
+
+/* ======================================================
+   VARIANT SCHEMA (WITH CATEGORY ATTRIBUTES)
 ====================================================== */
 const variantSchema = new mongoose.Schema({
   variantSku: {
@@ -16,12 +34,6 @@ const variantSchema = new mongoose.Schema({
     type: String,
     trim: true
   },
-
-  color: String,
-  size: String,
-  storage: String,
-  ram: String,
-  material: String,
 
   price: {
     type: Number,
@@ -40,6 +52,9 @@ const variantSchema = new mongoose.Schema({
     min: 0
   },
 
+  // Category attributes stored at variant level for variable products
+  categoryAttributes: [categoryAttributeValueSchema],
+
   images: [String],
   thumbnail: String,
 
@@ -53,29 +68,6 @@ const variantSchema = new mongoose.Schema({
     default: false
   }
 }, { timestamps: true });
-
-/* ======================================================
-   CATEGORY ATTRIBUTE VALUE SCHEMA (WITH OPTIONS)
-====================================================== */
-const categoryAttributeValueSchema = new mongoose.Schema({
-  // Remove attributeId reference to non-existent model
-  // attributeId: { type: mongoose.Schema.Types.ObjectId, ref: 'CategoryAttribute' },
-  
-  // Keep track of which category attribute this belongs to
-  attributeId: { type: mongoose.Schema.Types.ObjectId }, // Just store ID, no ref
-  
-  attributeName: { type: String, required: true },
-  label: { 
-    type: String, 
-    default: function() {
-      return this.attributeName;
-    }
-  },
-  type: { type: String, enum: ['select', 'color', 'text', 'number', 'boolean', 'multi-select'] },
-  value: { type: mongoose.Schema.Types.Mixed },
-  options: { type: [mongoose.Schema.Types.Mixed] },
-  unit: { type: String, default: '' }
-}, { _id: false });
 
 /* ======================================================
    PRODUCT SCHEMA
@@ -138,7 +130,7 @@ const productSchema = new mongoose.Schema({
     _id: false
   }],
 
-  /* ---------- CATEGORY ATTRIBUTES (SIMPLIFIED) ---------- */
+  // Category attributes stored at product level for SIMPLE products only
   categoryAttributes: [categoryAttributeValueSchema],
 
   // Keep the direct parent reference for compatibility
@@ -384,7 +376,7 @@ const productSchema = new mongoose.Schema({
   toJSON: { 
     virtuals: true,
     transform: function(doc, ret) {
-      // Transform categoryAttributes array to object for easier access
+      // Transform categoryAttributes array to object for easier access (for simple products)
       if (ret.categoryAttributes && Array.isArray(ret.categoryAttributes)) {
         const attrObj = {};
         ret.categoryAttributes.forEach(attr => {
@@ -400,7 +392,7 @@ const productSchema = new mongoose.Schema({
   toObject: { 
     virtuals: true,
     transform: function(doc, ret) {
-      // Transform categoryAttributes array to object for easier access
+      // Transform categoryAttributes array to object for easier access (for simple products)
       if (ret.categoryAttributes && Array.isArray(ret.categoryAttributes)) {
         const attrObj = {};
         ret.categoryAttributes.forEach(attr => {
@@ -412,7 +404,6 @@ const productSchema = new mongoose.Schema({
     }
   }
 });
-
 
 /* ======================================================
    VIRTUALS
@@ -519,30 +510,55 @@ productSchema.virtual('stockValue').get(function () {
   return this.sellingPrice * (this.stockQuantity || 0);
 });
 
-// Get category attributes as object (for easy access)
-productSchema.virtual('attributes').get(function () {
-  if (!this.categoryAttributes || !Array.isArray(this.categoryAttributes)) {
-    return {};
+// Get all category attributes (for both simple and variable products)
+productSchema.virtual('allAttributes').get(function () {
+  if (this.productType === 'simple') {
+    if (!this.categoryAttributes || !Array.isArray(this.categoryAttributes)) {
+      return {};
+    }
+    
+    const attributes = {};
+    this.categoryAttributes.forEach(attr => {
+      attributes[attr.attributeName] = attr;
+    });
+    return attributes;
+  } else if (this.productType === 'variable' && this.variants.length > 0) {
+    // For variable products, get attributes from the default variant or first variant
+    const defaultVariant = this.variants.find(v => v.isDefault) || this.variants[0];
+    if (defaultVariant && defaultVariant.categoryAttributes) {
+      const attributes = {};
+      defaultVariant.categoryAttributes.forEach(attr => {
+        attributes[attr.attributeName] = attr;
+      });
+      return attributes;
+    }
   }
-  
-  const attributes = {};
-  this.categoryAttributes.forEach(attr => {
-    attributes[attr.attributeName] = attr;
-  });
-  return attributes;
+  return {};
 });
 
 // Get specific attribute value by name
 productSchema.methods.getAttributeValue = function(attributeName) {
-  if (!this.categoryAttributes || !Array.isArray(this.categoryAttributes)) {
-    return null;
+  if (this.productType === 'simple') {
+    if (!this.categoryAttributes || !Array.isArray(this.categoryAttributes)) {
+      return null;
+    }
+    
+    const attribute = this.categoryAttributes.find(
+      attr => attr.attributeName === attributeName
+    );
+    
+    return attribute ? attribute.value : null;
+  } else if (this.productType === 'variable' && this.variants.length > 0) {
+    // For variable products, get from default variant
+    const defaultVariant = this.variants.find(v => v.isDefault) || this.variants[0];
+    if (defaultVariant && defaultVariant.categoryAttributes) {
+      const attribute = defaultVariant.categoryAttributes.find(
+        attr => attr.attributeName === attributeName
+      );
+      return attribute ? attribute.value : null;
+    }
   }
-  
-  const attribute = this.categoryAttributes.find(
-    attr => attr.attributeName === attributeName
-  );
-  
-  return attribute ? attribute.value : null;
+  return null;
 };
 
 /* ======================================================
@@ -589,21 +605,11 @@ productSchema.pre('save', async function () {
   }
 
   /* ======================================================
-     CATEGORY ATTRIBUTES POPULATION (NEW)
+     PRODUCT TYPE SPECIFIC ATTRIBUTE HANDLING
   ====================================================== */
-  // Only populate category attributes if:
-  // 1. Category is set
-  // 2. Product is new OR category has changed
-  // 3. Category attributes are not already set
-  if (this.category && 
-      (this.isNew || this.isModified('category')) && 
-      (!this.categoryAttributes || this.categoryAttributes.length === 0)) {
-    await this.populateCategoryAttributes();
-  }
-
-  // Validate required category attributes
-  if (this.categoryAttributes && this.categoryAttributes.length > 0) {
-    await this.validateCategoryAttributes();
+  // For variable products, ensure categoryAttributes at product level is empty
+  if (this.productType === 'variable' && this.categoryAttributes && this.categoryAttributes.length > 0) {
+    this.categoryAttributes = [];
   }
 
   /* ======================================================
@@ -677,26 +683,31 @@ productSchema.pre('save', async function () {
   }
 
   /* ======================================================
-     VARIANTS SKU UNIQUENESS CHECK
+     VARIANTS SKU UNIQUENESS CHECK - FIXED VERSION
   ====================================================== */
   if (this.productType === 'variable' && this.variants && this.variants.length > 0) {
+    // Check for duplicate SKUs within the same product
     const variantSkus = this.variants.map(v => v.variantSku).filter(Boolean);
     const uniqueSkus = [...new Set(variantSkus)];
     
     if (variantSkus.length !== uniqueSkus.length) {
-      throw new Error('Variant SKUs must be unique');
+      throw new Error('Variant SKUs must be unique within the product');
     }
 
-    // Also check against existing variants in other products
+    // Check against existing variants in other products (skip for new products being created)
     if (!this.isNew) {
+      // For update: check each variant's SKU uniqueness
       for (const variant of this.variants) {
-        const existingVariant = await mongoose.models.Product.findOne({
-          'variants.variantSku': variant.variantSku,
-          _id: { $ne: this._id }
-        });
-        
-        if (existingVariant) {
-          throw new Error(`Variant SKU "${variant.variantSku}" already exists in another product`);
+        // Only check if variant has been modified or is new
+        if (variant.isNew || variant.isModified('variantSku')) {
+          const existingVariant = await mongoose.models.Product.findOne({
+            'variants.variantSku': variant.variantSku,
+            _id: { $ne: this._id }
+          });
+          
+          if (existingVariant) {
+            throw new Error(`Variant SKU "${variant.variantSku}" already exists in another product`);
+          }
         }
       }
     }
@@ -716,173 +727,7 @@ productSchema.pre('save', async function () {
       this.discount = null;
     }
   }
-
-  /* ======================================================
-     TIMESTAMP FOR CATEGORY ATTRIBUTES
-  ====================================================== */
-  if (this.categoryAttributes && this.categoryAttributes.length > 0) {
-    const now = new Date();
-    this.categoryAttributes.forEach(attr => {
-      if (!attr.updatedAt) {
-        attr.updatedAt = now;
-      }
-    });
-  }
 });
-
-/* ======================================================
-   NEW METHODS FOR CATEGORY ATTRIBUTES
-====================================================== */
-
-// Method to populate category attributes from category definition
-productSchema.methods.populateCategoryAttributes = async function() {
-  try {
-    const Category = mongoose.model('Category');
-    const category = await Category.findById(this.category);
-    
-    if (!category || !category.attributes || category.attributes.length === 0) {
-      this.categoryAttributes = [];
-      return;
-    }
-
-    const populatedAttributes = [];
-
-    for (const catAttr of category.attributes) {
-      // Use the attribute's _id from the category document
-      const existingIndex = this.categoryAttributes ? 
-        this.categoryAttributes.findIndex(attr => 
-          attr.attributeId && attr.attributeId.toString() === catAttr._id.toString()
-        ) : -1;
-
-      if (existingIndex >= 0) {
-        // Keep existing value
-        const existingAttr = this.categoryAttributes[existingIndex];
-        populatedAttributes.push({
-          ...existingAttr,
-          label: catAttr.name,
-          type: catAttr.type,
-          options: catAttr.values || [],
-          unit: catAttr.unit || '',
-          isRequired: catAttr.isRequired
-        });
-      } else {
-        // Create new attribute
-        const defaultValue = this.getDefaultAttributeValue(catAttr);
-        
-        populatedAttributes.push({
-          attributeId: catAttr._id, // This is the _id from category.attributes array
-          attributeName: catAttr.name,
-          label: catAttr.name,
-          type: catAttr.type,
-          value: defaultValue,
-          options: catAttr.values || [],
-          unit: catAttr.unit || '',
-          isRequired: catAttr.isRequired,
-          updatedAt: new Date()
-        });
-      }
-    }
-
-    this.categoryAttributes = populatedAttributes;
-  } catch (error) {
-    console.error('Error populating category attributes:', error);
-    this.categoryAttributes = [];
-  }
-};
-
-// Helper method to get default attribute value
-productSchema.methods.getDefaultAttributeValue = function(categoryAttribute) {
-  // Define mappings between attribute names and product fields
-  const FIELD_MAPPINGS = {
-    // Direct product fields
-    'weight': () => this.weight || '',
-    'warranty': () => this.warrantyPeriod || '1 Year',
-    
-    // Specifications fields
-    'brand': () => this.brand ? this.brand.toString() : '',
-    'color': () => this.variants && this.variants[0] ? this.variants[0].color : '',
-    'size': () => this.variants && this.variants[0] ? this.variants[0].size : '',
-    'storage': () => this.variants && this.variants[0] ? this.variants[0].storage : '',
-    'ram': () => this.variants && this.variants[0] ? this.variants[0].ram : '',
-    'material': () => this.variants && this.variants[0] ? this.variants[0].material : '',
-    
-    // Special cases
-    'isReturnable': () => this.isReturnable !== false,
-    'returnWindow': () => this.returnWindow || 7
-  };
-
-  const getter = FIELD_MAPPINGS[categoryAttribute.name.toLowerCase()];
-  if (getter) {
-    return getter();
-  }
-
-  // For select type with options, return first option
-  if (categoryAttribute.type === 'select' || categoryAttribute.type === 'multi-select') {
-    return categoryAttribute.values && categoryAttribute.values.length > 0 
-      ? categoryAttribute.values[0] 
-      : '';
-  }
-
-  // Default values based on type
-  const TYPE_DEFAULTS = {
-    'text': '',
-    'number': 0,
-    'boolean': false,
-    'color': '#000000',
-    'size': 'M'
-  };
-
-  return TYPE_DEFAULTS[categoryAttribute.type] || '';
-};
-
-// Method to validate required category attributes
-productSchema.methods.validateCategoryAttributes = async function() {
-  const Category = mongoose.model('Category');
-  const category = await Category.findById(this.category);
-  
-  if (!category || !category.attributes) return;
-
-  const requiredAttributes = category.attributes.filter(attr => attr.isRequired);
-  
-  for (const reqAttr of requiredAttributes) {
-    const productAttr = this.categoryAttributes.find(
-      attr => attr.attributeId.toString() === reqAttr._id.toString()
-    );
-    
-    if (!productAttr || 
-        productAttr.value === null || 
-        productAttr.value === undefined || 
-        (typeof productAttr.value === 'string' && productAttr.value.trim() === '') ||
-        (Array.isArray(productAttr.value) && productAttr.value.length === 0)) {
-      throw new Error(`Required attribute "${reqAttr.name}" is missing or empty`);
-    }
-
-    // Additional validation based on type
-    if (reqAttr.type === 'number' && isNaN(parseFloat(productAttr.value))) {
-      throw new Error(`Attribute "${reqAttr.name}" must be a valid number`);
-    }
-
-    // Validate select options
-    if ((reqAttr.type === 'select' || reqAttr.type === 'multi-select') && 
-        reqAttr.values && reqAttr.values.length > 0) {
-      
-      if (Array.isArray(productAttr.value)) {
-        // For multi-select, all values must be in options
-        const invalidValues = productAttr.value.filter(
-          val => !reqAttr.values.includes(val)
-        );
-        if (invalidValues.length > 0) {
-          throw new Error(`Invalid values for "${reqAttr.name}": ${invalidValues.join(', ')}`);
-        }
-      } else {
-        // For single select, value must be in options
-        if (!reqAttr.values.includes(productAttr.value)) {
-          throw new Error(`Value "${productAttr.value}" is not valid for "${reqAttr.name}"`);
-        }
-      }
-    }
-  }
-};
 
 /* ======================================================
    METHODS
@@ -930,8 +775,61 @@ productSchema.methods.populateCategoryHierarchy = async function() {
   }
 };
 
-// Method to add or update category attribute
+// Method to validate category attributes
+productSchema.methods.validateCategoryAttributes = async function(attributes) {
+  const Category = mongoose.model('Category');
+  const category = await Category.findById(this.category);
+  
+  if (!category || !category.attributes) return;
+
+  const requiredAttributes = category.attributes.filter(attr => attr.isRequired);
+  
+  for (const reqAttr of requiredAttributes) {
+    const productAttr = attributes.find(
+      attr => attr.attributeId && attr.attributeId.toString() === reqAttr._id.toString()
+    );
+    
+    if (!productAttr || 
+        productAttr.value === null || 
+        productAttr.value === undefined || 
+        (typeof productAttr.value === 'string' && productAttr.value.trim() === '') ||
+        (Array.isArray(productAttr.value) && productAttr.value.length === 0)) {
+      throw new Error(`Required attribute "${reqAttr.name}" is missing or empty`);
+    }
+
+    // Additional validation based on type
+    if (reqAttr.type === 'number' && isNaN(parseFloat(productAttr.value))) {
+      throw new Error(`Attribute "${reqAttr.name}" must be a valid number`);
+    }
+
+    // Validate select options
+    if ((reqAttr.type === 'select' || reqAttr.type === 'multi-select') && 
+        reqAttr.values && reqAttr.values.length > 0) {
+      
+      if (Array.isArray(productAttr.value)) {
+        // For multi-select, all values must be in options
+        const invalidValues = productAttr.value.filter(
+          val => !reqAttr.values.includes(val)
+        );
+        if (invalidValues.length > 0) {
+          throw new Error(`Invalid values for "${reqAttr.name}": ${invalidValues.join(', ')}`);
+        }
+      } else {
+        // For single select, value must be in options
+        if (!reqAttr.values.includes(productAttr.value)) {
+          throw new Error(`Value "${productAttr.value}" is not valid for "${reqAttr.name}"`);
+        }
+      }
+    }
+  }
+};
+
+// Method to add or update category attribute (for simple products)
 productSchema.methods.setCategoryAttribute = function(attributeData) {
+  if (this.productType !== 'simple') {
+    throw new Error('Category attributes can only be set on simple products');
+  }
+  
   if (!this.categoryAttributes) {
     this.categoryAttributes = [];
   }
@@ -969,62 +867,52 @@ productSchema.methods.setCategoryAttribute = function(attributeData) {
   return this;
 };
 
-// Method to remove category attribute
-productSchema.methods.removeCategoryAttribute = function(attributeId) {
-  if (!this.categoryAttributes) {
-    return this;
+// Method to add or update variant attribute
+productSchema.methods.setVariantAttribute = function(variantSku, attributeData) {
+  if (this.productType !== 'variable') {
+    throw new Error('Variant attributes can only be set on variable products');
   }
   
-  this.categoryAttributes = this.categoryAttributes.filter(
-    attr => attr.attributeId.toString() !== attributeId.toString()
+  const variant = this.variants.find(v => v.variantSku === variantSku);
+  if (!variant) {
+    throw new Error(`Variant with SKU ${variantSku} not found`);
+  }
+  
+  if (!variant.categoryAttributes) {
+    variant.categoryAttributes = [];
+  }
+  
+  const { attributeId, attributeName, label, type, value, unit } = attributeData;
+  
+  const existingIndex = variant.categoryAttributes.findIndex(
+    attr => attr.attributeId.toString() === attributeId.toString()
   );
   
-  return this;
-};
-
-// Method to get category chain as array of objects
-productSchema.methods.getCategoryChain = async function() {
-  if (this.categoryHierarchy && this.categoryHierarchy.length > 0) {
-    return this.categoryHierarchy;
+  if (existingIndex >= 0) {
+    // Update existing attribute
+    variant.categoryAttributes[existingIndex] = {
+      attributeId,
+      attributeName,
+      label,
+      type,
+      value,
+      unit: unit || '',
+      updatedAt: new Date()
+    };
+  } else {
+    // Add new attribute
+    variant.categoryAttributes.push({
+      attributeId,
+      attributeName,
+      label,
+      type,
+      value,
+      unit: unit || '',
+      updatedAt: new Date()
+    });
   }
   
-  await this.populateCategoryHierarchy();
-  return this.categoryHierarchy;
-};
-
-// Method to check if product belongs to a category or any of its descendants
-productSchema.methods.isInCategory = async function(categoryId, includeDescendants = true) {
-  if (this.category.toString() === categoryId.toString()) {
-    return true;
-  }
-
-  if (!includeDescendants) {
-    return false;
-  }
-
-  // Check if categoryId is in hierarchy
-  if (this.categoryHierarchy) {
-    return this.categoryHierarchy.some(cat => 
-      cat.categoryId.toString() === categoryId.toString()
-    );
-  }
-
-  // If hierarchy not populated, check recursively
-  const Category = mongoose.model('Category');
-  const isDescendant = async (catId, targetId) => {
-    const category = await Category.findById(catId);
-    if (!category) return false;
-    
-    if (category.parentCategory) {
-      if (category.parentCategory.toString() === targetId.toString()) {
-        return true;
-      }
-      return await isDescendant(category.parentCategory, targetId);
-    }
-    return false;
-  };
-
-  return await isDescendant(this.category, categoryId);
+  return this;
 };
 
 /* ======================================================
@@ -1033,8 +921,7 @@ productSchema.methods.isInCategory = async function(categoryId, includeDescendan
 
 productSchema.statics.findBySlug = function(slug) {
   return this.findOne({ slug })
-    .populate('brand category tax discount')
-    .populate('categoryAttributes.attributeId', 'name type values unit');
+    .populate('brand category tax discount');
 };
 
 productSchema.statics.findActiveProducts = function() {
@@ -1079,10 +966,11 @@ productSchema.statics.findByCategory = async function(categoryId, includeDescend
   }).sort({ createdAt: -1 });
 };
 
-// Find products by specific attribute value
+// Find products by attribute value (for simple products)
 productSchema.statics.findByAttribute = function(attributeName, attributeValue) {
   return this.find({
     status: 'active',
+    productType: 'simple',
     categoryAttributes: {
       $elemMatch: {
         attributeName: attributeName,
@@ -1092,25 +980,18 @@ productSchema.statics.findByAttribute = function(attributeName, attributeValue) 
   });
 };
 
-// Find products with attributes
-productSchema.statics.findWithAttributes = function(attributes = {}) {
-  const query = { status: 'active' };
-  
-  const attributeFilters = [];
-  Object.entries(attributes).forEach(([key, value]) => {
-    attributeFilters.push({
+// Find products with variants by attribute value
+productSchema.statics.findByVariantAttribute = function(attributeName, attributeValue) {
+  return this.find({
+    status: 'active',
+    productType: 'variable',
+    'variants.categoryAttributes': {
       $elemMatch: {
-        attributeName: key,
-        value: value
+        attributeName: attributeName,
+        value: attributeValue
       }
-    });
+    }
   });
-  
-  if (attributeFilters.length > 0) {
-    query.categoryAttributes = { $all: attributeFilters };
-  }
-  
-  return this.find(query);
 };
 
 /* ======================================================
@@ -1125,9 +1006,10 @@ productSchema.index({ isFeatured: 1, status: 1 });
 productSchema.index({ createdAt: -1 });
 productSchema.index({ sellingPrice: 1 });
 productSchema.index({ stockQuantity: 1 });
-productSchema.index({ 'variants.color': 1, 'variants.size': 1 });
 // Index for category attributes search
 productSchema.index({ 'categoryAttributes.attributeName': 1, 'categoryAttributes.value': 1 });
+// Index for variant attributes search
+productSchema.index({ 'variants.categoryAttributes.attributeName': 1, 'variants.categoryAttributes.value': 1 });
 
 /* ======================================================
    MODEL EXPORT

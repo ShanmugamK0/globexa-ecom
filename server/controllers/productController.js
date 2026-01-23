@@ -33,6 +33,68 @@ const generateSlug = async (title, excludeId = null) => {
   return slug;
 };
 
+// Helper function to parse JSON fields
+const parseJsonField = (field, defaultValue) => {
+  if (field === undefined) return defaultValue;
+  if (typeof field === 'string' && field.trim() !== '') {
+    try {
+      return JSON.parse(field);
+    } catch (err) {
+      return defaultValue;
+    }
+  }
+  return field || defaultValue;
+};
+
+// Helper function to validate category attributes
+async function validateCategoryAttributes(categoryId, attributes) {
+  const category = await Category.findById(categoryId);
+  
+  if (!category || !category.attributes) return;
+
+  const requiredAttributes = category.attributes.filter(attr => attr.isRequired);
+  
+  for (const reqAttr of requiredAttributes) {
+    const providedAttr = attributes.find(
+      attr => attr.attributeId && attr.attributeId.toString() === reqAttr._id.toString()
+    );
+    
+    // Check if attribute is provided and has a value
+    if (!providedAttr || 
+        providedAttr.value === null || 
+        providedAttr.value === undefined || 
+        (typeof providedAttr.value === 'string' && providedAttr.value.trim() === '') ||
+        (Array.isArray(providedAttr.value) && providedAttr.value.length === 0)) {
+      throw new Error(`Required attribute "${reqAttr.name}" is missing or empty`);
+    }
+
+    // Type validation
+    if (reqAttr.type === 'number' && isNaN(parseFloat(providedAttr.value))) {
+      throw new Error(`Attribute "${reqAttr.name}" must be a valid number`);
+    }
+
+    // Validate select options
+    if ((reqAttr.type === 'select' || reqAttr.type === 'multi-select') && 
+        reqAttr.values && reqAttr.values.length > 0) {
+      
+      if (Array.isArray(providedAttr.value)) {
+        // For multi-select, all values must be in options
+        const invalidValues = providedAttr.value.filter(
+          val => !reqAttr.values.includes(val)
+        );
+        if (invalidValues.length > 0) {
+          throw new Error(`Invalid values for "${reqAttr.name}": ${invalidValues.join(', ')}`);
+        }
+      } else {
+        // For single select, value must be in options
+        if (!reqAttr.values.includes(providedAttr.value)) {
+          throw new Error(`Value "${providedAttr.value}" is not valid for "${reqAttr.name}"`);
+        }
+      }
+    }
+  }
+}
+
 /* =========================
    COMMON POPULATE
 ========================= */
@@ -60,63 +122,40 @@ const productPopulate = [
 ];
 
 /* =========================
-   CREATE PRODUCT (WITH CATEGORY HIERARCHY)
+   CREATE PRODUCT
 ========================= */
 export const createProduct = async (req, res) => {
   try {
     const data = req.body;
 
     /* =========================
-       PARSE JSON FIELDS WITH ERROR HANDLING
+       PARSE JSON FIELDS
     ========================= */
-    try {
-      if (typeof data.specifications === 'string') {
-        data.specifications = JSON.parse(data.specifications || '{}');
-      } else if (!data.specifications) {
-        data.specifications = {};
-      }
-    } catch (err) {
-      data.specifications = {};
+    if (data.specifications !== undefined) {
+      data.specifications = parseJsonField(data.specifications, {});
+    }
+    if (data.variants !== undefined) {
+      data.variants = parseJsonField(data.variants, []);
+    }
+    if (data.highlights !== undefined) {
+      data.highlights = parseJsonField(data.highlights, []);
+    }
+    if (data.categoryHierarchy !== undefined) {
+      data.categoryHierarchy = parseJsonField(data.categoryHierarchy, []);
+    }
+    if (data.categoryAttributes !== undefined) {
+      data.categoryAttributes = parseJsonField(data.categoryAttributes, []);
+    }
+    if (data.gallery !== undefined) {
+      data.gallery = parseJsonField(data.gallery, []);
     }
 
-    try {
-      if (typeof data.variants === 'string') {
-        data.variants = JSON.parse(data.variants || '[]');
-      } else if (!data.variants) {
-        data.variants = [];
-      }
-    } catch (err) {
-      data.variants = [];
-    }
-
-    try {
-      if (typeof data.highlights === 'string') {
-        data.highlights = JSON.parse(data.highlights || '[]');
-      } else if (!data.highlights) {
-        data.highlights = [];
-      }
-    } catch (err) {
-      data.highlights = [];
-    }
-
-    try {
-      if (typeof data.categoryHierarchy === 'string') {
-        data.categoryHierarchy = JSON.parse(data.categoryHierarchy || '[]');
-      } else if (!data.categoryHierarchy) {
-        data.categoryHierarchy = [];
-      }
-    } catch (err) {
-      data.categoryHierarchy = [];
-    }
-
-    try {
-      if (typeof data.categoryAttributes === 'string') {
-        data.categoryAttributes = JSON.parse(data.categoryAttributes || '{}');
-      } else if (!data.categoryAttributes) {
-        data.categoryAttributes = {};
-      }
-    } catch (err) {
-      data.categoryAttributes = {};
+    // Parse variants' categoryAttributes if they exist
+    if (data.variants && Array.isArray(data.variants)) {
+      data.variants = data.variants.map(variant => ({
+        ...variant,
+        categoryAttributes: parseJsonField(variant.categoryAttributes, [])
+      }));
     }
 
     /* =========================
@@ -132,83 +171,157 @@ export const createProduct = async (req, res) => {
       { field: 'sellingPrice', name: 'Selling Price' }
     ];
 
-    const missingFields = [];
-    requiredFields.forEach(({ field, name }) => {
-      const value = data[field];
-      if (value === undefined || value === null || value.toString().trim() === '') {
-        missingFields.push(name);
-      }
-    });
+    const missingFields = requiredFields
+      .filter(({ field }) => !data[field] || data[field].toString().trim() === '')
+      .map(({ name }) => name);
 
     if (missingFields.length > 0) {
       return res.status(400).json({
         success: false,
-        message: `The following fields are required: ${missingFields.join(', ')}`
+        message: `Required fields missing: ${missingFields.join(', ')}`
       });
     }
 
     /* =========================
-       SAFELY CONVERT NUMBER FIELDS
+       DETERMINE PRODUCT TYPE
     ========================= */
-    const numberFields = ['basePrice', 'sellingPrice', 'stockQuantity'];
-    const numberErrors = [];
-    
-    numberFields.forEach(field => {
-      const value = data[field];
-      if (value !== undefined && value !== null && value.toString().trim() !== '') {
-        const numValue = parseFloat(value);
-        if (isNaN(numValue)) {
-          numberErrors.push(`${field} must be a valid number`);
-        } else if (numValue < 0) {
-          numberErrors.push(`${field} must be a positive number`);
-        } else {
-          data[field] = numValue;
-        }
-      } else {
-        // Set default values
-        if (field === 'stockQuantity') {
-          data[field] = 0;
-        } else {
-          numberErrors.push(`${field} is required`);
-        }
-      }
-    });
+    const productType = data.productType || 'simple';
+    const isVariable = productType === 'variable';
 
-    // Handle compareAtPrice separately (can be empty or null)
-    if (data.compareAtPrice !== undefined && data.compareAtPrice !== null && data.compareAtPrice.toString().trim() !== '') {
-      const numValue = parseFloat(data.compareAtPrice);
-      if (!isNaN(numValue) && numValue >= 0) {
-        data.compareAtPrice = numValue;
-      } else {
-        data.compareAtPrice = null;
+    /* =========================
+       SIMPLE PRODUCT: VALIDATE CATEGORY ATTRIBUTES
+    ========================= */
+    if (!isVariable && data.categoryAttributes !== undefined) {
+      if (Array.isArray(data.categoryAttributes) && data.categoryAttributes.length > 0) {
+        try {
+          await validateCategoryAttributes(data.category, data.categoryAttributes);
+        } catch (error) {
+          return res.status(400).json({
+            success: false,
+            message: error.message
+          });
+        }
       }
-    } else {
-      data.compareAtPrice = null;
     }
 
-    if (numberErrors.length > 0) {
+    /* =========================
+       VARIABLE PRODUCT: HANDLE VARIANTS
+    ========================= */
+    if (isVariable) {
+      // Validate variants exist
+      if (!Array.isArray(data.variants) || data.variants.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Variable products must have at least one variant'
+        });
+      }
+
+      // Check for duplicate SKUs within the variants array
+      const variantSkus = data.variants.map(v => v.variantSku).filter(sku => sku && sku.trim() !== '');
+      const uniqueSkus = [...new Set(variantSkus)];
+      
+      if (variantSkus.length !== uniqueSkus.length) {
+        // Find duplicates
+        const duplicates = variantSkus.filter((sku, index) => variantSkus.indexOf(sku) !== index);
+        
+        return res.status(400).json({
+          success: false,
+          message: `Variant SKUs must be unique within the product. Duplicates found: ${duplicates.join(', ')}`
+        });
+      }
+
+      // Process each variant
+      for (let i = 0; i < data.variants.length; i++) {
+        const variant = data.variants[i];
+        
+        // Validate variant SKU
+        if (!variant.variantSku || variant.variantSku.trim() === '') {
+          return res.status(400).json({
+            success: false,
+            message: `Variant ${i + 1} must have a SKU`
+          });
+        }
+
+        // Check SKU uniqueness against existing products
+        const existingSku = await Product.findOne({
+          'variants.variantSku': variant.variantSku.trim()
+        });
+        if (existingSku) {
+          return res.status(400).json({
+            success: false,
+            message: `Variant SKU "${variant.variantSku}" already exists in product "${existingSku.title}"`
+          });
+        }
+
+        // Parse variant category attributes
+        if (variant.categoryAttributes && variant.categoryAttributes.length > 0) {
+          try {
+            await validateCategoryAttributes(data.category, variant.categoryAttributes);
+          } catch (error) {
+            return res.status(400).json({
+              success: false,
+              message: `Variant "${variant.variantSku}": ${error.message}`
+            });
+          }
+        }
+
+        // Parse variant prices and stock
+        variant.price = parseFloat(variant.price) || 0;
+        variant.discountedPrice = variant.discountedPrice ? parseFloat(variant.discountedPrice) : variant.price;
+        variant.stockQuantity = parseInt(variant.stockQuantity) || 0;
+      }
+
+      // Clear category attributes from main product for variable products
+      data.categoryAttributes = [];
+    }
+
+    /* =========================
+       VALIDATE NUMERIC FIELDS
+    ========================= */
+    data.basePrice = parseFloat(data.basePrice);
+    data.sellingPrice = parseFloat(data.sellingPrice);
+    data.compareAtPrice = data.compareAtPrice ? parseFloat(data.compareAtPrice) : null;
+    data.stockQuantity = parseInt(data.stockQuantity) || 0;
+
+    if (isNaN(data.basePrice) || data.basePrice < 0) {
       return res.status(400).json({
         success: false,
-        message: numberErrors.join(', ')
+        message: 'Base price must be a valid number'
+      });
+    }
+    if (isNaN(data.sellingPrice) || data.sellingPrice < 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Selling price must be a valid number'
       });
     }
 
     /* =========================
-       MAIN IMAGE VALIDATION
+       MAIN IMAGE HANDLING
     ========================= */
     let mainImageUrl = '';
-    
-    // Check for uploaded file
-    if (req.files && req.files.mainImage && req.files.mainImage[0]) {
+    if (req.files?.mainImage?.[0]) {
       mainImageUrl = `/uploads/products/main/${req.files.mainImage[0].filename}`;
-    } 
-    // Check for URL in body
-    else if (data.mainImage && data.mainImage.toString().trim() !== '') {
-      mainImageUrl = data.mainImage.toString().trim();
+    } else if (data.mainImage?.trim()) {
+      mainImageUrl = data.mainImage.trim();
     } else {
       return res.status(400).json({
         success: false,
-        message: 'Main image is required (either as file upload or URL)'
+        message: 'Main image is required'
+      });
+    }
+
+    /* =========================
+       GALLERY IMAGE HANDLING
+    ========================= */
+    const galleryImages = [];
+    if (req.files?.gallery) {
+      req.files.gallery.forEach((file, index) => {
+        galleryImages.push({
+          url: `/uploads/products/gallery/${file.filename}`,
+          isFeatured: false,
+          sortOrder: index
+        });
       });
     }
 
@@ -234,43 +347,34 @@ export const createProduct = async (req, res) => {
        BUILD CATEGORY HIERARCHY
     ========================= */
     if (!data.categoryHierarchy || data.categoryHierarchy.length === 0) {
-      const hierarchy = [];
-      let currentCategory = category;
-      let level = 0;
-      
-      const buildHierarchy = async (cat) => {
-        if (!cat) return;
-        
-        hierarchy.unshift({
-          categoryId: cat._id,
-          name: cat.name,
-          slug: cat.slug,
-          level: level
-        });
-        level++;
-        
-        if (cat.parentCategory) {
-          const parent = await Category.findById(cat.parentCategory);
-          if (parent) {
-            await buildHierarchy(parent);
-          }
-        }
-      };
-      
-      await buildHierarchy(category);
-      data.categoryHierarchy = hierarchy;
+      data.categoryHierarchy = await buildCategoryHierarchy(category);
     }
 
-    // Set parentCategory if not provided
-    if (!data.parentCategory && data.categoryHierarchy.length > 1) {
+    // Set parentCategory
+    if (data.categoryHierarchy.length > 1) {
       data.parentCategory = data.categoryHierarchy[data.categoryHierarchy.length - 2].categoryId;
-    } else if (!data.parentCategory) {
+    } else {
       data.parentCategory = null;
     }
 
     /* =========================
+       SKU UNIQUENESS CHECK
+    ========================= */
+    const skuExists = await Product.findOne({ 
+      mainSku: data.mainSku.trim() 
+    });
+    if (skuExists) {
+      return res.status(400).json({
+        success: false,
+        message: 'Main SKU already exists'
+      });
+    }
+    data.mainSku = data.mainSku.trim();
+
+    /* =========================
        BRAND VALIDATION (OPTIONAL)
     ========================= */
+    let brandId = null;
     if (data.brand && data.brand.toString().trim() !== '') {
       if (!mongoose.Types.ObjectId.isValid(data.brand)) {
         return res.status(400).json({
@@ -278,7 +382,7 @@ export const createProduct = async (req, res) => {
           message: 'Invalid brand ID'
         });
       }
-
+      
       const brandExists = await Brand.findById(data.brand);
       if (!brandExists) {
         return res.status(404).json({
@@ -286,9 +390,7 @@ export const createProduct = async (req, res) => {
           message: 'Brand not found'
         });
       }
-      data.brand = data.brand.toString().trim();
-    } else {
-      data.brand = null;
+      brandId = data.brand;
     }
 
     /* =========================
@@ -312,6 +414,7 @@ export const createProduct = async (req, res) => {
     /* =========================
        DISCOUNT VALIDATION (OPTIONAL)
     ========================= */
+    let discountId = null;
     if (data.discount && data.discount.toString().trim() !== '') {
       if (!mongoose.Types.ObjectId.isValid(data.discount)) {
         return res.status(400).json({
@@ -327,242 +430,117 @@ export const createProduct = async (req, res) => {
           message: 'Discount not found'
         });
       }
-      data.discount = data.discount.toString().trim();
-    } else {
-      data.discount = null;
+      discountId = data.discount;
     }
 
     /* =========================
-       SKU UNIQUENESS CHECK
+       CONVERT BOOLEAN FIELDS
     ========================= */
-    const skuExists = await Product.findOne({ 
-      mainSku: data.mainSku.toString().trim() 
+    const booleanFields = ['manageStock', 'isFeatured', 'isOnSale', 'isReturnable'];
+    booleanFields.forEach(field => {
+      if (data[field] !== undefined) {
+        data[field] = data[field] === 'true' || data[field] === true;
+      }
     });
-    
-    if (skuExists) {
-      return res.status(400).json({
-        success: false,
-        message: 'Main SKU already exists'
-      });
-    }
 
     /* =========================
-       PRODUCT TYPE VALIDATION
+       CONVERT NUMBER FIELDS
     ========================= */
-    if (!['simple', 'variable'].includes(data.productType)) {
-      data.productType = 'simple';
-    }
+    const numberFields = [
+      'basePrice',
+      'sellingPrice',
+      'compareAtPrice',
+      'stockQuantity',
+      'weight',
+      'returnWindow'
+    ];
 
-    /* =========================
-       VARIABLE PRODUCT VALIDATION
-    ========================= */
-    if (data.productType === 'variable') {
-      if (!Array.isArray(data.variants) || data.variants.length === 0) {
-        return res.status(400).json({
-          success: false,
-          message: 'Variable products must have at least one variant'
-        });
-      }
-
-      // Check for duplicate variant SKUs
-      const variantSkus = data.variants.map(v => v.variantSku).filter(sku => sku && sku.trim() !== '');
-      const uniqueSkus = new Set(variantSkus);
-      if (variantSkus.length !== uniqueSkus.size) {
-        return res.status(400).json({
-          success: false,
-          message: 'Variant SKUs must be unique'
-        });
-      }
-
-      for (const variant of data.variants) {
-        // Validate required variant fields
-        if (!variant.variantSku || variant.variantSku.toString().trim() === '') {
-          return res.status(400).json({
-            success: false,
-            message: 'All variants must have a SKU'
-          });
-        }
-
-        // Check for existing variant SKUs
-        const exists = await Product.findOne({
-          'variants.variantSku': variant.variantSku.toString().trim()
-        });
-
-        if (exists) {
-          return res.status(400).json({
-            success: false,
-            message: `Variant SKU ${variant.variantSku} already exists`
-          });
-        }
-
-        // Validate and convert variant prices
-        const variantPrice = parseFloat(variant.price);
-        if (isNaN(variantPrice) || variantPrice < 0) {
-          return res.status(400).json({
-            success: false,
-            message: `Variant ${variant.variantSku} must have a valid price`
-          });
-        }
-        variant.price = variantPrice;
-        
-        // Validate and convert variant stock
-        const variantStock = parseInt(variant.stockQuantity) || 0;
-        variant.stockQuantity = Math.max(0, variantStock);
-        
-        // Convert discounted price
-        if (variant.discountedPrice) {
-          const discountedPrice = parseFloat(variant.discountedPrice);
-          variant.discountedPrice = isNaN(discountedPrice) ? variant.price : discountedPrice;
+    numberFields.forEach(field => {
+      if (data[field] !== undefined) {
+        if (field === 'compareAtPrice' && (data[field] === '' || data[field] === null)) {
+          data[field] = null;
         } else {
-          variant.discountedPrice = variant.price;
+          const numValue = parseFloat(data[field]);
+          if (!isNaN(numValue)) {
+            data[field] = field === 'returnWindow' ? Math.max(0, numValue) : Math.max(0, numValue);
+          } else {
+            delete data[field];
+          }
         }
       }
-    }
+    });
 
-    /* =========================
-       GALLERY HANDLING
-    ========================= */
-    let gallery = [];
-    
-    // Handle uploaded gallery files
-    if (req.files?.gallery) {
-      const uploadedGallery = req.files.gallery.map((file, index) => ({
-        url: `/uploads/products/gallery/${file.filename}`,
-        isFeatured: index === 0,
-        sortOrder: index
-      }));
-      gallery = [...gallery, ...uploadedGallery];
-    }
-    
-    // Handle gallery URLs from body
-    if (data.gallery && Array.isArray(data.gallery)) {
-      const urlGallery = data.gallery
-        .filter(url => url && url.toString().trim() !== '')
-        .map((url, index) => ({
-          url: url.toString().trim(),
-          isFeatured: gallery.length === 0 && index === 0,
-          sortOrder: gallery.length + index
-        }));
-      gallery = [...gallery, ...urlGallery];
+    // Handle dimensions separately
+    if (data.dimensions && typeof data.dimensions === 'object') {
+      const dimensions = {};
+      if (data.dimensions.length !== undefined) dimensions.length = parseFloat(data.dimensions.length) || 0;
+      if (data.dimensions.width !== undefined) dimensions.width = parseFloat(data.dimensions.width) || 0;
+      if (data.dimensions.height !== undefined) dimensions.height = parseFloat(data.dimensions.height) || 0;
+      data.dimensions = dimensions;
     }
 
     /* =========================
        PREPARE PRODUCT DATA
     ========================= */
     const productData = {
-      title: data.title.toString().trim(),
-      mainSku: data.mainSku.toString().trim(),
-      productType: data.productType,
+      title: data.title.trim(),
+      mainSku: data.mainSku,
+      productType: productType,
       category: data.category,
       categoryHierarchy: data.categoryHierarchy,
       parentCategory: data.parentCategory,
-      brand: data.brand,
-      hsnCode: data.hsnCode.toString().trim(),
+      brand: brandId,
+      hsnCode: data.hsnCode.trim(),
       tax: data.tax,
-      discount: data.discount,
+      discount: discountId,
       basePrice: data.basePrice,
       sellingPrice: data.sellingPrice,
       compareAtPrice: data.compareAtPrice,
       currency: data.currency || 'INR',
-      description: (data.description || '').toString().trim(),
-      shortDescription: (data.shortDescription || '').toString().trim(),
+      description: (data.description || '').trim(),
+      shortDescription: (data.shortDescription || '').trim(),
       highlights: data.highlights || [],
       mainImage: mainImageUrl,
-      gallery: gallery,
-      manageStock: data.manageStock === 'true' || data.manageStock === true,
+      gallery: galleryImages.length > 0 ? galleryImages : (data.gallery || []),
+      manageStock: data.manageStock !== false,
       stockQuantity: data.stockQuantity,
       stockStatus: data.stockStatus || 'in_stock',
-      isFeatured: data.isFeatured === 'true' || data.isFeatured === true,
-      isOnSale: data.isOnSale === 'true' || data.isOnSale === true,
+      isFeatured: data.isFeatured === true,
+      isOnSale: data.isOnSale === true,
       status: data.status || 'draft',
-      createdBy: req.user?._id
+      createdBy: req.user?._id,
+      specifications: data.specifications || {},
+      categoryAttributes: isVariable ? [] : (data.categoryAttributes || [])
     };
 
-    /* =========================
-       HANDLE SPECIFICATIONS
-    ========================= */
-    productData.specifications = {
-      weight: data.specifications?.weight || '',
-      dimensions: data.specifications?.dimensions || {
-        length: '',
-        width: '',
-        height: ''
-      },
-      warrantyPeriod: data.specifications?.warrantyPeriod || '1 Year',
-      isReturnable: data.specifications?.isReturnable !== false,
-      returnWindow: parseInt(data.specifications?.returnWindow) || 7,
-      shippingClass: data.specifications?.shippingClass || 'standard'
-    };
-
-        /* =========================
-      CATEGORY ATTRIBUTES PROCESSING
-    ========================= */
-    if (data.categoryAttributes) {
-      let processedAttributes = [];
-      
-      // Handle object format
-      if (typeof data.categoryAttributes === 'object' && !Array.isArray(data.categoryAttributes)) {
-        for (const [key, attrData] of Object.entries(data.categoryAttributes)) {
-          if (attrData && attrData.attributeId && attrData.attributeName) {
-            processedAttributes.push({
-              attributeId: attrData.attributeId,
-              attributeName: attrData.attributeName,
-              label: attrData.label || attrData.attributeName, // Use label or fallback to attributeName
-              type: attrData.type || 'text',
-              value: attrData.value,
-              options: attrData.options || []
-            });
-          }
-        }
-      } 
-      // Handle array format
-      else if (Array.isArray(data.categoryAttributes)) {
-        processedAttributes = data.categoryAttributes.map(attr => ({
-          attributeId: attr.attributeId,
-          attributeName: attr.attributeName,
-          label: attr.label || attr.attributeName, // Use label or fallback to attributeName
-          type: attr.type || 'text',
-          value: attr.value,
-          options: attr.options || [],
-          unit: attr.unit || ''
-        }));
-      }
-      
-      // Validate required fields
-      const invalidAttributes = processedAttributes.filter(
-        attr => !attr.attributeId || !attr.attributeName || attr.value === undefined
-      );
-      
-      if (invalidAttributes.length > 0) {
-        return res.status(400).json({
-          success: false,
-          message: 'Category attributes must have attributeId, attributeName, and value'
-        });
-      }
-      
-      productData.categoryAttributes = processedAttributes;
-    } else {
-      productData.categoryAttributes = [];
+    // Handle specifications with defaults
+    if (!productData.specifications) {
+      productData.specifications = {
+        weight: data.specifications?.weight || '',
+        dimensions: data.specifications?.dimensions || {
+          length: '',
+          width: '',
+          height: ''
+        },
+        warrantyPeriod: data.specifications?.warrantyPeriod || '1 Year',
+        isReturnable: data.specifications?.isReturnable !== false,
+        returnWindow: parseInt(data.specifications?.returnWindow) || 7,
+        shippingClass: data.specifications?.shippingClass || 'standard'
+      };
     }
 
-    /* =========================
-       HANDLE VARIANTS FOR VARIABLE PRODUCTS
-    ========================= */
-    if (data.productType === 'variable' && Array.isArray(data.variants)) {
+    // Add variants for variable products
+    if (isVariable) {
       productData.variants = data.variants.map(variant => ({
-        variantSku: variant.variantSku.toString().trim(),
-        variantName: (variant.variantName || '').toString().trim(),
-        color: (variant.color || '').toString().trim(),
-        size: (variant.size || '').toString().trim(),
-        storage: (variant.storage || '').toString().trim(),
-        ram: (variant.ram || '').toString().trim(),
-        material: (variant.material || '').toString().trim(),
+        variantSku: variant.variantSku.trim(),
+        variantName: (variant.variantName || '').trim(),
         price: variant.price,
         discountedPrice: variant.discountedPrice,
         stockQuantity: variant.stockQuantity,
+        categoryAttributes: variant.categoryAttributes || [],
         images: variant.images || [],
         thumbnail: variant.thumbnail || '',
-        isDefault: variant.isDefault === 'true' || variant.isDefault === true,
+        isDefault: variant.isDefault === true,
         isActive: variant.isActive !== false
       }));
     }
@@ -581,7 +559,7 @@ export const createProduct = async (req, res) => {
        RESPONSE
     ========================= */
     const populatedProduct = await Product.findById(product._id)
-      .populate(productPopulate);
+      .populate('brand category tax discount');
 
     res.status(201).json({
       success: true,
@@ -641,26 +619,161 @@ export const updateProduct = async (req, res) => {
     /* =========================
        PARSE JSON FIELDS
     ========================= */
-    const jsonFields = [
-      'specifications',
-      'variants',
-      'highlights',
-      'categoryHierarchy',
-      'categoryAttributes',
-      'gallery'
-    ];
+    if (data.specifications !== undefined) {
+      data.specifications = parseJsonField(data.specifications, {});
+    }
+    if (data.variants !== undefined) {
+      data.variants = parseJsonField(data.variants, []);
+    }
+    if (data.highlights !== undefined) {
+      data.highlights = parseJsonField(data.highlights, []);
+    }
+    if (data.categoryHierarchy !== undefined) {
+      data.categoryHierarchy = parseJsonField(data.categoryHierarchy, []);
+    }
+    if (data.categoryAttributes !== undefined) {
+      data.categoryAttributes = parseJsonField(data.categoryAttributes, []);
+    }
+    if (data.gallery !== undefined) {
+      data.gallery = parseJsonField(data.gallery, []);
+    }
 
-    for (const field of jsonFields) {
-      if (data[field] !== undefined) {
-        try {
-          if (typeof data[field] === 'string') {
-            data[field] = JSON.parse(data[field] || (field === 'specifications' ? '{}' : '[]'));
-          }
-        } catch (err) {
-          console.warn(`Failed to parse ${field}:`, err.message);
-          // Keep existing data if parsing fails
-          delete data[field];
+    // Parse variants' categoryAttributes if they exist
+    if (data.variants && Array.isArray(data.variants)) {
+      data.variants = data.variants.map(variant => ({
+        ...variant,
+        categoryAttributes: parseJsonField(variant.categoryAttributes, [])
+      }));
+    }
+
+    /* =========================
+       DETERMINE PRODUCT TYPE
+    ========================= */
+    const newProductType = data.productType || product.productType;
+    const isVariable = newProductType === 'variable';
+    const wasVariable = product.productType === 'variable';
+
+    /* =========================
+       HANDLE PRODUCT TYPE CHANGE
+    ========================= */
+    if (newProductType !== product.productType) {
+      // Changing from simple to variable
+      if (!wasVariable && isVariable) {
+        if (!data.variants || !Array.isArray(data.variants) || data.variants.length === 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'Variable products must have at least one variant'
+          });
         }
+        // Clear product-level attributes
+        data.categoryAttributes = [];
+      }
+      // Changing from variable to simple
+      else if (wasVariable && !isVariable) {
+        // Use default variant data for simple product
+        if (product.variants && product.variants.length > 0) {
+          const defaultVariant = product.variants.find(v => v.isDefault) || product.variants[0];
+          if (defaultVariant) {
+            data.sellingPrice = defaultVariant.price;
+            data.stockQuantity = defaultVariant.stockQuantity;
+            // Move variant attributes to product attributes
+            data.categoryAttributes = defaultVariant.categoryAttributes || [];
+          }
+        }
+        data.variants = [];
+      }
+    }
+
+    /* =========================
+       SIMPLE PRODUCT: VALIDATE CATEGORY ATTRIBUTES
+    ========================= */
+    if (!isVariable && data.categoryAttributes !== undefined) {
+      if (Array.isArray(data.categoryAttributes) && data.categoryAttributes.length > 0) {
+        try {
+          await validateCategoryAttributes(
+            data.category || product.category, 
+            data.categoryAttributes
+          );
+        } catch (error) {
+          return res.status(400).json({
+            success: false,
+            message: error.message
+          });
+        }
+      }
+    } else if (isVariable && data.categoryAttributes !== undefined) {
+      // For variable products, clear main product category attributes
+      data.categoryAttributes = [];
+    }
+
+    /* =========================
+      VARIABLE PRODUCT: HANDLE VARIANTS
+    ========================= */
+    if (isVariable && data.variants !== undefined) {
+      if (!Array.isArray(data.variants) || data.variants.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Variable products must have at least one variant'
+        });
+      }
+
+      // Check for duplicate SKUs within the variants array
+      const variantSkus = data.variants.map(v => v.variantSku).filter(sku => sku && sku.trim() !== '');
+      const uniqueSkus = [...new Set(variantSkus)];
+      
+      if (variantSkus.length !== uniqueSkus.length) {  // ← FIXED: Use .length not .size
+        // Find duplicates
+        const duplicates = variantSkus.filter((sku, index) => variantSkus.indexOf(sku) !== index);
+        
+        return res.status(400).json({
+          success: false,
+          message: `Variant SKUs must be unique within the product. Duplicates found: ${duplicates.join(', ')}`
+        });
+      }
+
+      // Validate each variant
+      for (let i = 0; i < data.variants.length; i++) {
+        const variant = data.variants[i];
+        
+        // Validate variant SKU
+        if (!variant.variantSku || variant.variantSku.trim() === '') {
+          return res.status(400).json({
+            success: false,
+            message: `Variant ${i + 1} must have a SKU`
+          });
+        }
+
+        // Check SKU uniqueness (excluding current product)
+        const existingVariant = await Product.findOne({
+          'variants.variantSku': variant.variantSku.trim(),
+          _id: { $ne: id }
+        });
+        if (existingVariant) {
+          return res.status(400).json({
+            success: false,
+            message: `Variant SKU "${variant.variantSku}" already exists in product "${existingVariant.title}"`
+          });
+        }
+
+        // Parse variant category attributes
+        if (variant.categoryAttributes && variant.categoryAttributes.length > 0) {
+          try {
+            await validateCategoryAttributes(
+              data.category || product.category,
+              variant.categoryAttributes
+            );
+          } catch (error) {
+            return res.status(400).json({
+              success: false,
+              message: `Variant "${variant.variantSku}": ${error.message}`
+            });
+          }
+        }
+
+        // Parse variant prices and stock
+        variant.price = parseFloat(variant.price) || 0;
+        variant.discountedPrice = variant.discountedPrice ? parseFloat(variant.discountedPrice) : variant.price;
+        variant.stockQuantity = parseInt(variant.stockQuantity) || 0;
       }
     }
 
@@ -672,11 +785,11 @@ export const updateProduct = async (req, res) => {
     }
 
     /* =========================
-       CHECK SKU UNIQUENESS
+       CHECK MAIN SKU UNIQUENESS
     ========================= */
     if (data.mainSku && data.mainSku !== product.mainSku) {
       const existingSku = await Product.findOne({
-        mainSku: data.mainSku,
+        mainSku: data.mainSku.trim(),
         _id: { $ne: id }
       });
       
@@ -686,12 +799,13 @@ export const updateProduct = async (req, res) => {
           message: 'SKU already exists'
         });
       }
+      data.mainSku = data.mainSku.trim();
     }
 
     /* =========================
-       VALIDATE CATEGORY IF PROVIDED
+       CATEGORY VALIDATION
     ========================= */
-    if (data.category) {
+    if (data.category && data.category !== product.category.toString()) {
       if (!mongoose.Types.ObjectId.isValid(data.category)) {
         return res.status(400).json({
           success: false,
@@ -707,106 +821,45 @@ export const updateProduct = async (req, res) => {
         });
       }
 
-      // Build category hierarchy if category changed
-      if (data.category !== product.category.toString()) {
-        const hierarchy = [];
-        let currentCategory = categoryExists;
-        let level = 0;
-        
-        const buildHierarchy = async (cat) => {
-          if (!cat) return;
-          
-          hierarchy.unshift({
-            categoryId: cat._id,
-            name: cat.name,
-            slug: cat.slug,
-            level: level
+      // Build new hierarchy
+      data.categoryHierarchy = await buildCategoryHierarchy(categoryExists);
+      
+      // Set parentCategory
+      if (data.categoryHierarchy.length > 1) {
+        data.parentCategory = data.categoryHierarchy[data.categoryHierarchy.length - 2].categoryId;
+      } else {
+        data.parentCategory = null;
+      }
+    }
+
+    /* =========================
+       BRAND VALIDATION
+    ========================= */
+    if (data.brand !== undefined) {
+      if (data.brand === '' || data.brand === null) {
+        data.brand = null;
+      } else {
+        if (!mongoose.Types.ObjectId.isValid(data.brand)) {
+          return res.status(400).json({
+            success: false,
+            message: 'Invalid brand ID'
           });
-          level++;
-          
-          if (cat.parentCategory) {
-            const parent = await Category.findById(cat.parentCategory);
-            if (parent) {
-              await buildHierarchy(parent);
-            }
-          }
-        };
+        }
         
-        await buildHierarchy(categoryExists);
-        data.categoryHierarchy = hierarchy;
-        
-        // Set parentCategory
-        if (hierarchy.length > 1) {
-          data.parentCategory = hierarchy[hierarchy.length - 2].categoryId;
-        } else {
-          data.parentCategory = null;
+        const brandExists = await Brand.findById(data.brand);
+        if (!brandExists) {
+          return res.status(404).json({
+            success: false,
+            message: 'Brand not found'
+          });
         }
       }
     }
 
     /* =========================
-       CATEGORY ATTRIBUTES HANDLING
+       TAX VALIDATION
     ========================= */
-    if (data.categoryAttributes !== undefined) {
-      // If category is being changed, we need to handle attributes differently
-      if (data.category && data.category !== product.category.toString()) {
-        // Category changed - let the pre-save middleware handle attribute population
-        data.categoryAttributes = undefined; // Clear so middleware can repopulate
-      } else if (Array.isArray(data.categoryAttributes)) {
-        // Process category attributes array
-        const processedAttributes = [];
-        
-        for (const attr of data.categoryAttributes) {
-          if (attr.attributeId && attr.attributeName && attr.value !== undefined) {
-            processedAttributes.push({
-              attributeId: attr.attributeId,
-              attributeName: attr.attributeName,
-              label: attr.label || attr.attributeName,
-              type: attr.type || 'text',
-              value: attr.value,
-              options: attr.options || [],
-              unit: attr.unit || '',
-              updatedAt: new Date()
-            });
-          }
-        }
-        
-        // Validate required attributes if category hasn't changed
-        if (data.category === undefined || data.category === product.category.toString()) {
-          const category = await Category.findById(product.category);
-          if (category && category.attributes) {
-            const requiredAttributes = category.attributes.filter(attr => attr.isRequired);
-            
-            for (const reqAttr of requiredAttributes) {
-              const providedAttr = processedAttributes.find(
-                attr => attr.attributeId.toString() === reqAttr._id.toString()
-              );
-              
-              if (!providedAttr || 
-                  providedAttr.value === null || 
-                  providedAttr.value === undefined || 
-                  (typeof providedAttr.value === 'string' && providedAttr.value.trim() === '') ||
-                  (Array.isArray(providedAttr.value) && providedAttr.value.length === 0)) {
-                return res.status(400).json({
-                  success: false,
-                  message: `Required attribute "${reqAttr.name}" is missing or empty`
-                });
-              }
-            }
-          }
-        }
-        
-        data.categoryAttributes = processedAttributes;
-      } else if (data.categoryAttributes === null || data.categoryAttributes.length === 0) {
-        // Clear attributes
-        data.categoryAttributes = [];
-      }
-    }
-
-    /* =========================
-       VALIDATE TAX IF PROVIDED
-    ========================= */
-    if (data.tax) {
+    if (data.tax && data.tax !== product.tax?.toString()) {
       if (!mongoose.Types.ObjectId.isValid(data.tax)) {
         return res.status(400).json({
           success: false,
@@ -824,44 +877,24 @@ export const updateProduct = async (req, res) => {
     }
 
     /* =========================
-       VALIDATE DISCOUNT IF PROVIDED
+       DISCOUNT VALIDATION
     ========================= */
-    if (data.discount) {
-      if (!mongoose.Types.ObjectId.isValid(data.discount)) {
-        return res.status(400).json({
-          success: false,
-          message: 'Invalid discount ID'
-        });
-      }
-
-      const discountExists = await Discount.findById(data.discount);
-      if (!discountExists) {
-        return res.status(404).json({
-          success: false,
-          message: 'Discount not found'
-        });
-      }
-    }
-
-    /* =========================
-       VALIDATE BRAND IF PROVIDED
-    ========================= */
-    if (data.brand) {
-      if (data.brand.toString().trim() === '') {
-        data.brand = null;
+    if (data.discount !== undefined) {
+      if (data.discount === '' || data.discount === null) {
+        data.discount = null;
       } else {
-        if (!mongoose.Types.ObjectId.isValid(data.brand)) {
+        if (!mongoose.Types.ObjectId.isValid(data.discount)) {
           return res.status(400).json({
             success: false,
-            message: 'Invalid brand ID'
+            message: 'Invalid discount ID'
           });
         }
 
-        const brandExists = await Brand.findById(data.brand);
-        if (!brandExists) {
+        const discountExists = await Discount.findById(data.discount);
+        if (!discountExists) {
           return res.status(404).json({
             success: false,
-            message: 'Brand not found'
+            message: 'Discount not found'
           });
         }
       }
@@ -888,58 +921,6 @@ export const updateProduct = async (req, res) => {
     }
 
     /* =========================
-       HANDLE VARIANTS UPDATE FOR VARIABLE PRODUCTS
-    ========================= */
-    if (data.productType === 'variable' || product.productType === 'variable') {
-      if (data.variants && Array.isArray(data.variants)) {
-        // Validate variant SKUs are unique
-        const variantSkus = data.variants.map(v => v.variantSku).filter(Boolean);
-        const uniqueSkus = new Set(variantSkus);
-        if (variantSkus.length !== uniqueSkus.size) {
-          return res.status(400).json({
-            success: false,
-            message: 'Variant SKUs must be unique'
-          });
-        }
-
-        // Check for duplicate variant SKUs in other products
-        for (const variant of data.variants) {
-          if (variant.variantSku) {
-            const existingVariant = await Product.findOne({
-              'variants.variantSku': variant.variantSku,
-              _id: { $ne: id }
-            });
-            
-            if (existingVariant) {
-              return res.status(400).json({
-                success: false,
-                message: `Variant SKU ${variant.variantSku} already exists in another product`
-              });
-            }
-          }
-        }
-
-        // Process variant data
-        data.variants = data.variants.map(variant => ({
-          variantSku: variant.variantSku,
-          variantName: variant.variantName,
-          color: variant.color,
-          size: variant.size,
-          storage: variant.storage,
-          ram: variant.ram,
-          material: variant.material,
-          price: Number(variant.price || 0),
-          discountedPrice: variant.discountedPrice ? Number(variant.discountedPrice) : undefined,
-          stockQuantity: Number(variant.stockQuantity || 0),
-          images: variant.images || [],
-          thumbnail: variant.thumbnail,
-          isDefault: variant.isDefault === 'true' || variant.isDefault === true,
-          isActive: variant.isActive !== false
-        }));
-      }
-    }
-
-    /* =========================
        CONVERT BOOLEAN FIELDS
     ========================= */
     const booleanFields = ['manageStock', 'isFeatured', 'isOnSale', 'isReturnable'];
@@ -950,7 +931,7 @@ export const updateProduct = async (req, res) => {
     });
 
     /* =========================
-       SAFELY CONVERT NUMBER FIELDS
+       CONVERT NUMBER FIELDS
     ========================= */
     const numberFields = [
       'basePrice',
@@ -977,40 +958,12 @@ export const updateProduct = async (req, res) => {
     });
 
     // Handle dimensions separately
-    if (data.dimensions) {
+    if (data.dimensions && typeof data.dimensions === 'object') {
       const dimensions = {};
-      if (data.dimensions.length) dimensions.length = parseFloat(data.dimensions.length) || 0;
-      if (data.dimensions.width) dimensions.width = parseFloat(data.dimensions.width) || 0;
-      if (data.dimensions.height) dimensions.height = parseFloat(data.dimensions.height) || 0;
+      if (data.dimensions.length !== undefined) dimensions.length = parseFloat(data.dimensions.length) || 0;
+      if (data.dimensions.width !== undefined) dimensions.width = parseFloat(data.dimensions.width) || 0;
+      if (data.dimensions.height !== undefined) dimensions.height = parseFloat(data.dimensions.height) || 0;
       data.dimensions = dimensions;
-    }
-
-    /* =========================
-       VALIDATE PRODUCT TYPE CHANGES
-    ========================= */
-    if (data.productType && data.productType !== product.productType) {
-      // If changing from variable to simple, need to handle variants
-      if (product.productType === 'variable' && data.productType === 'simple') {
-        if (product.variants && product.variants.length > 0) {
-          // Use the default variant's data for simple product
-          const defaultVariant = product.variants.find(v => v.isDefault) || product.variants[0];
-          if (defaultVariant) {
-            data.price = defaultVariant.price;
-            data.stockQuantity = defaultVariant.stockQuantity;
-          }
-        }
-        data.variants = []; // Clear variants for simple product
-      }
-      
-      // If changing from simple to variable, require variants
-      if (product.productType === 'simple' && data.productType === 'variable') {
-        if (!data.variants || !Array.isArray(data.variants) || data.variants.length === 0) {
-          return res.status(400).json({
-            success: false,
-            message: 'Variable products must have at least one variant'
-          });
-        }
-      }
     }
 
     /* =========================
@@ -1023,8 +976,7 @@ export const updateProduct = async (req, res) => {
        RESPONSE
     ========================= */
     const updatedProduct = await Product.findById(id)
-      .populate('brand category tax discount')
-      .populate('categoryAttributes.attributeId', 'name type values unit isRequired');
+      .populate('brand category tax discount');
 
     res.json({
       success: true,
@@ -2470,11 +2422,6 @@ export const addVariant = async (req, res) => {
     const newVariant = {
       variantSku: data.variantSku.toString().trim(),
       variantName: (data.variantName || '').toString().trim(),
-      color: (data.color || '').toString().trim(),
-      size: (data.size || '').toString().trim(),
-      storage: (data.storage || '').toString().trim(),
-      ram: (data.ram || '').toString().trim(),
-      material: (data.material || '').toString().trim(),
       price: parseFloat(data.price) || 0,
       discountedPrice: parseFloat(data.discountedPrice) || parseFloat(data.price) || 0,
       stockQuantity: parseInt(data.stockQuantity) || 0,

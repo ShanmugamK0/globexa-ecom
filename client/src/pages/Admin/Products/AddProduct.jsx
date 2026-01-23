@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { useNavigate, useParams, Link } from 'react-router-dom';
-import { FaHome, FaAngleRight, FaSave, FaTimes } from 'react-icons/fa';
+import { FaHome, FaAngleRight, FaSave, FaTimes, FaTrash, FaPercent } from 'react-icons/fa';
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 
@@ -19,6 +19,7 @@ const AddProduct = () => {
   const [submitting, setSubmitting] = useState(false);
   const [showCategoryDropdowns, setShowCategoryDropdowns] = useState(true);
   const [productData, setProductData] = useState(null);
+  const [touchedVariants, setTouchedVariants] = useState({});
 
   // Data states
   const [brands, setBrands] = useState([]);
@@ -48,6 +49,7 @@ const AddProduct = () => {
       stockQuantity: '',
       images: [],
       thumbnail: '',
+      categoryAttributes: [], // Added for variant-specific attributes
       isDefault: true,
       isActive: true
     }
@@ -66,7 +68,7 @@ const AddProduct = () => {
     parentCategory: '',
     categoryHierarchy: [],
     
-    // Category Attributes
+    // Category Attributes (for simple products only)
     categoryAttributes: [],
     
     // Tax & HSN
@@ -83,12 +85,17 @@ const AddProduct = () => {
     // Content
     description: '',
     shortDescription: '',
+    // In the form state initialization, update the specifications object:
     specifications: {
-      weight: '',
+      weight: {
+        value: '',
+        unit: 'g' // Default unit
+      },
       dimensions: {
         length: '',
         width: '',
-        height: ''
+        height: '',
+        unit: 'cm' // Added unit for dimensions too
       },
       warrantyPeriod: '1 Year',
       isReturnable: true,
@@ -118,6 +125,55 @@ const AddProduct = () => {
   // Image preview states
   const [mainImagePreview, setMainImagePreview] = useState('');
   const [galleryPreviews, setGalleryPreviews] = useState([]);
+
+  // Weight units configuration
+  const weightUnits = [
+    { value: 'g', label: 'Grams (g)', conversion: 1 },
+    { value: 'kg', label: 'Kilograms (kg)', conversion: 1000 },
+    { value: 'lb', label: 'Pounds (lb)', conversion: 453.592 },
+    { value: 'oz', label: 'Ounces (oz)', conversion: 28.3495 },
+    { value: 'mg', label: 'Milligrams (mg)', conversion: 0.001 }
+  ];
+
+  // Dimension units configuration
+  const dimensionUnits = [
+    { value: 'cm', label: 'Centimeters (cm)' },
+    { value: 'm', label: 'Meters (m)' },
+    { value: 'in', label: 'Inches (in)' },
+    { value: 'ft', label: 'Feet (ft)' },
+    { value: 'mm', label: 'Millimeters (mm)' }
+  ];
+
+  /* ================= WEIGHT CONVERSION HELPER ================= */
+  const convertWeight = (value, fromUnit, toUnit) => {
+    // Handle null/undefined/empty values
+    if (!value || value === '' || isNaN(parseFloat(value))) return 0;
+    
+    const fromUnitData = weightUnits.find(u => u.value === fromUnit);
+    const toUnitData = weightUnits.find(u => u.value === toUnit);
+    
+    if (!fromUnitData || !toUnitData) return parseFloat(value);
+    
+    // Convert to grams first, then to target unit
+    const valueInGrams = parseFloat(value) * fromUnitData.conversion;
+    return valueInGrams / toUnitData.conversion;
+  };
+
+  /* ================= DIMENSION CONVERSION HELPER ================= */
+  const convertDimension = (value, fromUnit, toUnit) => {
+    if (!value || isNaN(value)) return 0;
+    
+    const conversions = {
+      'cm': { m: 0.01, in: 0.393701, ft: 0.0328084, mm: 10 },
+      'm': { cm: 100, in: 39.3701, ft: 3.28084, mm: 1000 },
+      'in': { cm: 2.54, m: 0.0254, ft: 0.0833333, mm: 25.4 },
+      'ft': { cm: 30.48, m: 0.3048, in: 12, mm: 304.8 },
+      'mm': { cm: 0.1, m: 0.001, in: 0.0393701, ft: 0.00328084 }
+    };
+    
+    if (fromUnit === toUnit) return parseFloat(value);
+    return parseFloat(value) * (conversions[fromUnit]?.[toUnit] || 1);
+  };
 
   // Toast notification configuration
   const notify = {
@@ -216,6 +272,25 @@ const AddProduct = () => {
     fetchAllData();
   }, [id]);
 
+  /* ================= GET CATEGORY ATTRIBUTES FOR VARIANTS ================= */
+  const getCategoryAttributesForVariant = (leafCategory) => {
+    if (!leafCategory) return [];
+    
+    const categoryAttrs = categoryAttributes[leafCategory._id];
+    if (!categoryAttrs || categoryAttrs.length === 0) return [];
+    
+    return categoryAttrs.map(attr => ({
+      attributeId: attr._id || attr.attributeId,
+      attributeName: attr.name || attr.attributeName,
+      label: attr.name || attr.attributeName,
+      type: attr.type || 'text',
+      value: '',
+      options: attr.values || [],
+      unit: attr.unit || '',
+      isRequired: attr.isRequired || false
+    }));
+  };
+
   /* ================= FETCH PRODUCT DATA FOR EDIT ================= */
   const fetchProduct = async () => {
     setFetching(true);
@@ -251,11 +326,15 @@ const AddProduct = () => {
           description: product.description || '',
           shortDescription: product.shortDescription || '',
           specifications: {
-            weight: product.specifications?.weight || '',
+            weight: product.specifications?.weight || { 
+              value: '', 
+              unit: 'g' // Ensure unit is set
+            },
             dimensions: {
               length: product.specifications?.dimensions?.length || '',
               width: product.specifications?.dimensions?.width || '',
-              height: product.specifications?.dimensions?.height || ''
+              height: product.specifications?.dimensions?.height || '',
+              unit: product.specifications?.dimensions?.unit || 'cm'
             },
             warrantyPeriod: product.specifications?.warrantyPeriod || '1 Year',
             isReturnable: product.specifications?.isReturnable ?? true,
@@ -307,43 +386,76 @@ const AddProduct = () => {
         } else {
           setHighlights(['']);
         }
-
-        // Set variants
-        if (product.productType === 'variable' && product.variants && product.variants.length > 0) {
-          setVariants(product.variants.map(variant => ({
-            variantSku: variant.variantSku || '',
-            variantName: variant.variantName || '',
-            color: variant.color || '',
-            size: variant.size || '',
-            storage: variant.storage || '',
-            ram: variant.ram || '',
-            material: variant.material || '',
-            price: variant.price || '',
-            discountedPrice: variant.discountedPrice || '',
-            stockQuantity: variant.stockQuantity || '',
-            images: variant.images || [],
-            thumbnail: variant.thumbnail || '',
-            isDefault: variant.isDefault || false,
-            isActive: variant.isActive !== false
-          })));
-        } else if (product.productType === 'simple') {
-          // Reset to default simple variant
-          setVariants([{
-            variantSku: '',
-            variantName: '',
-            color: '',
-            size: '',
-            storage: '',
-            ram: '',
-            material: '',
-            price: '',
-            discountedPrice: '',
-            stockQuantity: '',
-            images: [],
-            thumbnail: '',
-            isDefault: true,
-            isActive: true
-          }]);
+        
+        // Set variants - UPDATED VERSION WITH CATEGORY ATTRIBUTES
+        if (product.productType === 'variable') {
+          if (product.variants && Array.isArray(product.variants)) {
+            // Transform variants data with proper category attributes mapping
+            const transformedVariants = product.variants.map(variant => {
+              
+              // Get category attributes from variant or empty array
+              const variantCategoryAttrs = variant.categoryAttributes || [];
+              
+              // Format category attributes properly
+              const formattedCategoryAttrs = variantCategoryAttrs.map(attr => {
+                // Check if attribute already has the correct structure
+                if (attr.attributeId && attr.value !== undefined) {
+                  return {
+                    attributeId: attr.attributeId,
+                    attributeName: attr.attributeName || attr.label || '',
+                    label: attr.label || attr.attributeName || '',
+                    type: attr.type || 'text',
+                    value: attr.value || '',
+                    options: attr.options || [],
+                    unit: attr.unit || '',
+                    isRequired: attr.isRequired || false
+                  };
+                }
+                return attr;
+              });
+              
+              return {
+                variantSku: variant.variantSku || '',
+                variantName: variant.variantName || '',
+                color: variant.color || '',
+                size: variant.size || '',
+                storage: variant.storage || '',
+                ram: variant.ram || '',
+                material: variant.material || '',
+                price: variant.price || variant.price === 0 ? variant.price : '',
+                discountedPrice: variant.discountedPrice || variant.discountedPrice === 0 ? variant.discountedPrice : '',
+                stockQuantity: variant.stockQuantity || variant.stockQuantity === 0 ? variant.stockQuantity : '',
+                images: variant.images || [],
+                thumbnail: variant.thumbnail || '',
+                categoryAttributes: formattedCategoryAttrs.length > 0 ? formattedCategoryAttrs : [], // Set the formatted attributes
+                isDefault: variant.isDefault || false,
+                isActive: variant.isActive !== false
+              };
+            });
+            setVariants(transformedVariants);
+          } else {
+            // Check if we need to load category attributes for empty variants
+            const leafCategory = categoryLevels.find(level => level.isLeaf && level.selectedCategory);
+            const categoryAttrs = leafCategory ? getCategoryAttributesForVariant(leafCategory.selectedCategory) : [];
+            
+            setVariants([{
+              variantSku: '',
+              variantName: '',
+              color: '',
+              size: '',
+              storage: '',
+              ram: '',
+              material: '',
+              price: '',
+              discountedPrice: '',
+              stockQuantity: '',
+              images: [],
+              thumbnail: '',
+              categoryAttributes: categoryAttrs,
+              isDefault: true,
+              isActive: true
+            }]);
+          }
         }
 
         // Process category selection if category hierarchy exists
@@ -369,6 +481,8 @@ const AddProduct = () => {
         }
         
         notify.success('Product data loaded successfully!');
+      } else {
+        notify.error('Failed to load product data');
       }
     } catch (error) {
       console.error('Error fetching product:', error);
@@ -464,7 +578,7 @@ const AddProduct = () => {
           );
         } else {
           // Get subcategories of previous category
-          const parentCategory = updatedLevels[i - 1].selectedCategory;
+          const parentCategory = sortedHierarchy[i - 1].categoryData;
           if (parentCategory) {
             categoriesToShow = getSubCategories(parentCategory._id);
           }
@@ -473,142 +587,169 @@ const AddProduct = () => {
         // The LAST category in the sorted hierarchy is the LEAF category
         const isLeafCategory = i === sortedHierarchy.length - 1;
         
+        // Determine if this level should be visible
+        const isVisible = i === sortedHierarchy.length; // Show next empty level
+        
         updatedLevels.push({
           id: `level${i + 1}`,
           name: i === 0 ? 'Main Category' : `Sub Category ${i}`,
           selectedCategory: category,
           categories: categoriesToShow,
           loading: false,
-          isVisible: false,
+          isVisible: isVisible,
           isLeaf: isLeafCategory
         });
         
-        // If this is the leaf category, load its attributes
+        // Handle category attributes based on product type
         if (isLeafCategory) {
-          
           // Check if category has attributes
           if (category.attributes && category.attributes.length > 0) {
             // Set category attributes
-            setCategoryAttributes({
+            setCategoryAttributes(prev => ({
+              ...prev,
               [category._id]: category.attributes
-            });
+            }));
             
-            // Initialize form categoryAttributes array from existing product data
-            if (productData && productData.categoryAttributes) {
-              
-              // Initialize form categoryAttributes array
-              const initialAttributes = [];
-              
-              // Process product's category attributes
+            // Initialize attributes based on product type
+            // FIX: Handle both array and object formats
+            let existingAttributes = [];
+            
+            if (productData.categoryAttributes) {
               if (Array.isArray(productData.categoryAttributes)) {
-                productData.categoryAttributes.forEach(attr => {
-                  if (attr.attributeId) {
-                    const matchingAttr = category.attributes.find(
-                      catAttr => catAttr._id === attr.attributeId
-                    );
-                    
-                    if (matchingAttr) {
-                      initialAttributes.push({
-                        attributeId: attr.attributeId,
-                        attributeName: attr.attributeName || matchingAttr.name,
-                        label: attr.label || matchingAttr.name,
-                        type: attr.type || matchingAttr.type,
-                        value: attr.value,
-                        options: attr.options || matchingAttr.values || [],
-                        unit: attr.unit || matchingAttr.unit || '',
-                        isRequired: attr.isRequired !== undefined ? attr.isRequired : matchingAttr.isRequired
-                      });
-                    }
-                  }
-                });
+                existingAttributes = productData.categoryAttributes;
               } else if (typeof productData.categoryAttributes === 'object') {
-                Object.values(productData.categoryAttributes).forEach(attr => {
-                  if (attr.attributeId) {
-                    const matchingAttr = category.attributes.find(
-                      catAttr => catAttr._id === attr.attributeId || 
-                                catAttr.name === attr.attributeName
-                    );
-                    
-                    if (matchingAttr) {
-                      initialAttributes.push({
-                        attributeId: attr.attributeId,
-                        attributeName: attr.attributeName || matchingAttr.name,
-                        label: attr.label || matchingAttr.name,
-                        type: attr.type || matchingAttr.type,
-                        value: attr.value,
-                        options: attr.options || matchingAttr.values || [],
-                        unit: attr.unit || matchingAttr.unit || '',
-                        isRequired: attr.isRequired !== undefined ? attr.isRequired : matchingAttr.isRequired
-                      });
-                    }
-                  }
-                });
+                // Convert object to array
+                existingAttributes = Object.values(productData.categoryAttributes);
               }
-              setForm(prev => ({
-                ...prev,
-                categoryAttributes: initialAttributes
-              }));
             }
-          } else {
-            // Fetch fresh category data
-            try {
-              const categoryResponse = await axios.get(
-                `http://localhost:8000/api/categories/${category._id}`,
-                {
-                  headers: {
-                    Authorization: `Bearer ${localStorage.getItem('token')}`
-                  }
-                }
+            
+            const categoryAttrs = category.attributes.map(attr => {
+              const existingAttr = existingAttributes.find(
+                ca => ca.attributeId === attr._id || 
+                      ca.attributeName === attr.name || 
+                      ca.label === attr.name
               );
               
-              if (categoryResponse.data.success) {
-                const freshCategory = categoryResponse.data.data;
-                
-                if (freshCategory.attributes && freshCategory.attributes.length > 0) {
-                  setCategoryAttributes({
-                    [freshCategory._id]: freshCategory.attributes
+              return {
+                attributeId: attr._id,
+                attributeName: attr.name,
+                label: attr.name,
+                type: attr.type || 'text',
+                value: existingAttr?.value || '',
+                options: attr.values || [],
+                unit: attr.unit || '',
+                isRequired: attr.isRequired || false
+              };
+            });
+
+            if (productData.productType === 'simple') {
+              // For simple products, set form-level attributes
+              setForm(prev => ({
+                ...prev,
+                categoryAttributes: categoryAttrs
+              }));
+            } else {
+              // For variable products - preserve existing variant attribute values
+              setVariants(prevVariants => {
+                if (prevVariants.length === 0) {
+                  // If no variants exist, create one with attributes
+                  return [{
+                    variantSku: '',
+                    variantName: '',
+                    color: '',
+                    size: '',
+                    storage: '',
+                    ram: '',
+                    material: '',
+                    price: '',
+                    discountedPrice: '',
+                    stockQuantity: '',
+                    images: [],
+                    thumbnail: '',
+                    categoryAttributes: [...categoryAttrs],
+                    isDefault: true,
+                    isActive: true
+                  }];
+                } else {
+                  // Map existing variants and preserve their attribute values
+                  return prevVariants.map(variant => {
+                    const existingVariantAttrs = variant.categoryAttributes || [];
+                    
+                    const mergedAttrs = categoryAttrs.map(categoryAttr => {
+                      const existingAttr = existingVariantAttrs.find(
+                        attr => attr.attributeId === categoryAttr.attributeId
+                      );
+                      
+                      if (existingAttr && existingAttr.value) {
+                        return {
+                          ...categoryAttr,
+                          value: existingAttr.value
+                        };
+                      }
+                      
+                      return categoryAttr;
+                    });
+                    
+                    return {
+                      ...variant,
+                      categoryAttributes: mergedAttrs
+                    };
                   });
                 }
-              }
-            } catch (error) {
-              console.error('Failed to fetch fresh category data:', error);
+              });
             }
           }
         }
       }
 
-      if (updatedLevels.length > 0) {
-        setCategoryLevels(updatedLevels);
+      // Add one more empty level for selection if not leaf
+      const lastLevel = updatedLevels[updatedLevels.length - 1];
+      if (lastLevel && !lastLevel.isLeaf) {
+        const parentCategory = lastLevel.selectedCategory;
+        const categoriesToShow = getSubCategories(parentCategory._id);
         
-        // Hide dropdowns and show selection only
-        setShowCategoryDropdowns(false);
-        
-        // Update form with corrected hierarchy
-        const selectedCategories = updatedLevels
-          .filter(level => level.selectedCategory)
-          .map(level => level.selectedCategory);
-        
-        if (selectedCategories.length > 0) {
-          const leafCategory = selectedCategories[selectedCategories.length - 1];
-          const parentCategory = selectedCategories.length > 1 
-            ? selectedCategories[selectedCategories.length - 2] 
-            : null;
+        updatedLevels.push({
+          id: `level${updatedLevels.length + 1}`,
+          name: `Sub Category ${updatedLevels.length}`,
+          selectedCategory: null,
+          categories: categoriesToShow,
+          loading: false,
+          isVisible: true,
+          isLeaf: categoriesToShow.length === 0
+        });
+      }
 
-          // Create hierarchy array with CORRECT levels
-          const formattedHierarchy = selectedCategories.map((cat, idx) => ({
-            categoryId: cat._id,
-            name: cat.name,
-            slug: cat.slug,
-            level: cat.level
-          }));
+      // Update state
+      setCategoryLevels(updatedLevels);
+      
+      // Show category dropdowns
+      setShowCategoryDropdowns(true);
+      
+      // Update form with corrected hierarchy
+      const selectedCategories = updatedLevels
+        .filter(level => level.selectedCategory)
+        .map(level => level.selectedCategory);
+      
+      if (selectedCategories.length > 0) {
+        const leafCategory = selectedCategories[selectedCategories.length - 1];
+        const parentCategory = selectedCategories.length > 1 
+          ? selectedCategories[selectedCategories.length - 2] 
+          : null;
 
-          setForm(prev => ({
-            ...prev,
-            category: leafCategory._id,
-            parentCategory: parentCategory ? parentCategory._id : '',
-            categoryHierarchy: formattedHierarchy
-          }));
-        }
+        // Create hierarchy array with CORRECT levels
+        const formattedHierarchy = selectedCategories.map((cat, idx) => ({
+          categoryId: cat._id,
+          name: cat.name,
+          slug: cat.slug,
+          level: cat.level
+        }));
+
+        setForm(prev => ({
+          ...prev,
+          category: leafCategory._id,
+          parentCategory: parentCategory ? parentCategory._id : '',
+          categoryHierarchy: formattedHierarchy
+        }));
       }
     } catch (error) {
       console.error('Error processing category hierarchy:', error);
@@ -730,35 +871,66 @@ const AddProduct = () => {
           [selectedCategory._id]: selectedCategory.attributes
         });
         
-        // Initialize empty values for new attributes
-        const initialAttributes = selectedCategory.attributes.map(attr => {
-          const existingAttr = form.categoryAttributes?.find(
-            ca => ca.attributeId === attr._id
-          );
-          
-          if (existingAttr) {
-            return existingAttr;
-          }
-          
-          return {
-            attributeId: attr._id,
-            attributeName: attr.name,
-            label: attr.name,
-            type: attr.type || 'text',
-            value: '',
-            options: attr.values || [],
-            unit: attr.unit || '',
-            isRequired: attr.isRequired || false
-          };
-        });
-        
-        setForm(prev => ({
-          ...prev,
-          categoryAttributes: initialAttributes
+        // Handle attributes based on product type
+        const categoryAttrs = selectedCategory.attributes.map(attr => ({
+          attributeId: attr._id,
+          attributeName: attr.name,
+          label: attr.name,
+          type: attr.type || 'text',
+          value: '',
+          options: attr.values || [],
+          unit: attr.unit || '',
+          isRequired: attr.isRequired || false
         }));
         
+        if (form.productType === 'simple') {
+          // For simple products, attributes go to form level
+          setForm(prev => ({
+            ...prev,
+            categoryAttributes: categoryAttrs
+          }));
+          
+          // Clear variant attributes
+          setVariants(prev => prev.map(v => ({
+            ...v,
+            categoryAttributes: []
+          })));
+        } else {
+          // For variable products, attributes go to variants
+          setForm(prev => ({
+            ...prev,
+            categoryAttributes: [] // Clear form level
+          }));
+          
+          // Add attributes to existing variants, preserving existing values
+          const updatedVariants = variants.map(variant => {
+            const existingVariantAttrs = variant.categoryAttributes || [];
+            
+            const mergedAttrs = categoryAttrs.map(categoryAttr => {
+              const existingAttr = existingVariantAttrs.find(
+                attr => attr.attributeId === categoryAttr.attributeId
+              );
+              
+              if (existingAttr && existingAttr.value) {
+                return {
+                  ...categoryAttr,
+                  value: existingAttr.value // Preserve existing value
+                };
+              }
+              
+              return categoryAttr;
+            });
+            
+            return {
+              ...variant,
+              categoryAttributes: mergedAttrs
+            };
+          });
+          setVariants(updatedVariants);
+        }
+        
         if (selectedCategory.attributes.length > 0) {
-          notify.info(`Loaded ${selectedCategory.attributes.length} category attributes`);
+          notify.info(`Loaded ${selectedCategory.attributes.length} category attributes for ${form.productType === 'simple' ? 'product' : 'variants'}`);
         }
       } else {
         setCategoryAttributes({});
@@ -766,6 +938,11 @@ const AddProduct = () => {
           ...prev,
           categoryAttributes: []
         }));
+        // Clear variant attributes too
+        setVariants(prev => prev.map(v => ({
+          ...v,
+          categoryAttributes: []
+        })));
       }
     } else {
       setCategoryAttributes({});
@@ -773,6 +950,11 @@ const AddProduct = () => {
         ...prev,
         categoryAttributes: []
       }));
+      // Clear variant attributes
+      setVariants(prev => prev.map(v => ({
+        ...v,
+        categoryAttributes: []
+      })));
     }
   };
 
@@ -846,6 +1028,12 @@ const AddProduct = () => {
       categoryAttributes: []
     }));
 
+    // Clear variant attributes
+    setVariants(prev => prev.map(v => ({
+      ...v,
+      categoryAttributes: []
+    })));
+
     // Clear category error if exists
     if (errors.category) {
       setErrors(prev => ({ ...prev, category: '' }));
@@ -880,6 +1068,73 @@ const AddProduct = () => {
     // Check if we've reached a leaf category
     const isLeafReached = categoryLevels.some(level => level.isLeaf && level.selectedCategory);
 
+    // Check if we should show dropdowns or just display selected categories
+    if (!showCategoryDropdowns && selectedCategories.length > 0) {
+      return (
+        <div className="category-selection-wrapper">
+          {/* Display Selected Categories */}
+          <div className="selected-categories-summary mb-3 p-3 border rounded bg-light">
+            <div className="d-flex justify-content-between align-items-center mb-2">
+              <h6 className="text-success mb-0">
+                <i className="fas fa-sitemap me-2"></i>
+                Selected Category Path:
+              </h6>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-primary"
+                onClick={() => {
+                  setShowCategoryDropdowns(true);
+                  // Show the next available dropdown
+                  const updatedLevels = [...categoryLevels];
+                  if (updatedLevels.length > 0) {
+                    updatedLevels[updatedLevels.length - 1].isVisible = true;
+                    setCategoryLevels(updatedLevels);
+                  }
+                }}
+              >
+                <i className="fas fa-edit me-1"></i> Change Category
+              </button>
+            </div>
+            
+            {/* Category Path Display */}
+            <div className="category-path mb-2">
+              {selectedCategories.map((cat, index) => {
+                const isLeaf = categoryLevels[index]?.isLeaf;
+                return (
+                  <React.Fragment key={cat._id}>
+                    {index > 0 && (
+                      <span className="text-muted mx-2">
+                        <i className="fas fa-chevron-right"></i>
+                      </span>
+                    )}
+                    <span className={`badge ${isLeaf ? 'bg-success' : 'bg-primary'} fs-6 py-2 px-3`}>
+                      <i className={`fas ${isLeaf ? 'fa-leaf' : 'fa-folder'} me-1`}></i>
+                      {cat.name}
+                      {isLeaf && <small className="ms-1">(Leaf)</small>}
+                    </span>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+            
+            {/* Category Info */}
+            <div className="category-info small text-muted">
+              <div className="d-flex justify-content-between">
+                <div>
+                  <i className="fas fa-info-circle me-1"></i>
+                  {selectedCategories.length} level(s) selected
+                  {isLeafReached && ' - Leaf category reached!'}
+                </div>
+                <div>
+                  Category ID: {form.category}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="category-selection-wrapper">
         {/* Selected Categories Summary */}
@@ -895,7 +1150,7 @@ const AddProduct = () => {
                 className="btn btn-sm btn-outline-danger"
                 onClick={() => {resetCategorySelection();}}
               >
-                <i className="fas fa-times me-1"></i> Clear All
+                <FaTimes /> Clear All
               </button>
             </div>
             
@@ -950,7 +1205,7 @@ const AddProduct = () => {
               <div className="input-group">
                 <select
                   className={`form-select ${errors.category && touched.category && !form.category && activeDropdownIndex === 0 ? 'is-invalid' : ''}`}
-                  value=""
+                  value={categoryLevels[activeDropdownIndex]?.selectedCategory?._id || ""}
                   onChange={(e) => handleCategoryChange(activeDropdownIndex, e.target.value)}
                   onBlur={() => handleBlur({ target: { name: 'category', value: form.category } })}
                   disabled={activeDropdownIndex > 0 && !categoryLevels[activeDropdownIndex - 1]?.selectedCategory}
@@ -961,22 +1216,30 @@ const AddProduct = () => {
                       : `-- Select ${categoryLevels[activeDropdownIndex].name} --`
                     }
                   </option>
+                  {categoryLevels[activeDropdownIndex].selectedCategory && (
+                    <option value={categoryLevels[activeDropdownIndex].selectedCategory._id}>
+                      {categoryLevels[activeDropdownIndex].selectedCategory.name}
+                      {categoryLevels[activeDropdownIndex].isLeaf && ' (Current Leaf Category)'}
+                    </option>
+                  )}
                   {categoryLevels[activeDropdownIndex].categories && 
                   Array.isArray(categoryLevels[activeDropdownIndex].categories) && 
-                  categoryLevels[activeDropdownIndex].categories.map(cat => {
-                    if (!cat) return null;
-                    const subCount = cat._id ? getSubCategories(cat._id).length : 0;
-                    const isLeaf = subCount === 0;
-                    const optionText = isLeaf 
-                      ? `${cat.name}`
-                      : `${cat.name} (${subCount} subcategories)`;
-                    
-                    return (
-                      <option key={cat._id} value={cat._id}>
-                        {optionText}
-                      </option>
-                    );
-                  })}
+                  categoryLevels[activeDropdownIndex].categories
+                    .filter(cat => !categoryLevels[activeDropdownIndex].selectedCategory || cat._id !== categoryLevels[activeDropdownIndex].selectedCategory._id)
+                    .map(cat => {
+                      if (!cat) return null;
+                      const subCount = cat._id ? getSubCategories(cat._id).length : 0;
+                      const isLeaf = subCount === 0;
+                      const optionText = isLeaf 
+                        ? `${cat.name}`
+                        : `${cat.name} (${subCount} subcategories)`;
+                      
+                      return (
+                        <option key={cat._id} value={cat._id}>
+                          {optionText}
+                        </option>
+                      );
+                    })}
                 </select>
               </div>
               
@@ -1026,45 +1289,21 @@ const AddProduct = () => {
                 <div className="col-md-6">
                   <div className="alert alert-info small py-1 mb-0">
                     <i className="fas fa-lightbulb me-1"></i>
-                    Category attributes (if any) are displayed below.
+                    {form.productType === 'simple' 
+                      ? 'Category attributes (if any) are displayed below.' 
+                      : 'Category attributes (if any) are loaded into each variant.'}
                   </div>
                 </div>
               </div>
             </div>
           </div>
-        ) : (
-          <div className="category-guide mt-3 p-3 border rounded">
-            <h6 className="border-bottom pb-2 mb-2">
-              <i className="fas fa-chart-bar me-2"></i>
-              Category Selection Guide
-            </h6>
-            <div className="row small">
-              <div className="col-md-6">
-                <div className="d-flex align-items-center mb-2">
-                  <div className={`status-indicator me-2 ${selectedCategories.length > 0 ? 'bg-success' : 'bg-danger'}`}></div>
-                  <span>
-                    <strong>Selected Levels:</strong> {selectedCategories.length}
-                  </span>
-                </div>
-                <div className="d-flex align-items-center mb-2">
-                  <div className={`status-indicator me-2 ${isLeafReached ? 'bg-success' : 'bg-warning'}`}></div>
-                  <span>
-                    <strong>Leaf Category:</strong> {isLeafReached ? 'Reached ✓' : 'Not reached ✗'}
-                  </span>
-                </div>
-              </div>
-              <div className="col-md-6">
-                <div className="alert alert-info small py-1 mb-0">
-                  <i className="fas fa-lightbulb me-2"></i>
-                  <strong>Tip:</strong> Continue selecting categories until you reach a leaf category (no subcategories) to see attributes.
-                </div>
-              </div>
-            </div>
+        ) : selectedCategories.length > 0 ? (
+          <div className="alert alert-info small py-2">
+            <i className="fas fa-info-circle me-2"></i>
+            Continue selecting from the dropdown above to extend the category path.
+            Click "Change Category" to modify existing selections.
           </div>
-        )}
-
-        {/* Category Attributes */}
-        {renderCategoryAttributes()}
+        ) : null}
 
         {/* Category validation error */}
         {errors.category && touched.category && !form.category && selectedCategories.length === 0 && (
@@ -1079,6 +1318,11 @@ const AddProduct = () => {
 
   /* ================= RENDER CATEGORY ATTRIBUTES ================= */
   const renderCategoryAttributes = () => {
+    // Only show for simple products
+    if (form.productType !== 'simple') {
+      return null;
+    }
+
     const leafCategory = categoryLevels.find(level => level.isLeaf && level.selectedCategory);
     
     if (!leafCategory || !leafCategory.selectedCategory) {
@@ -1101,109 +1345,164 @@ const AddProduct = () => {
       );
     }
     
+    // Handle existing attributes from productData (could be object or array)
+    let existingAttrMap = {};
+    if (productData && productData.categoryAttributes) {
+      if (Array.isArray(productData.categoryAttributes)) {
+        productData.categoryAttributes.forEach(attr => {
+          existingAttrMap[attr.attributeName || attr.label] = attr;
+        });
+      } else if (typeof productData.categoryAttributes === 'object') {
+        existingAttrMap = productData.categoryAttributes;
+      }
+    }
+
+    // REMOVED: const [categoryAttrTouched, setCategoryAttrTouched] = useState({});
+
+    const handleAttrBlur = (attributeId) => {
+      // Update touched state at component level
+      setTouched(prev => ({
+        ...prev,
+        [`category_attr_${attributeId}`]: true
+      }));
+    };
+
+    const isAttrInvalid = (attr, value) => {
+      return attr.isRequired && 
+            touched[`category_attr_${attr.attributeId}`] && 
+            (!value || value.trim() === '');
+    };
+    
     return (
       <div className="category-attributes-section mt-4 p-4 bg-light border rounded">
         <h6 className="border-bottom pb-2 mb-3 text-success">
           <i className="fas fa-tags me-2"></i>
           {category.name} - Category Attributes
           <span className="badge bg-success ms-2">
-            Leaf Category <i className="fas fa-leaf ms-1"></i>
+            Simple Product <i className="fas fa-box ms-1"></i>
           </span>
         </h6>
         
         <div className="row g-3">
-          {categoryAttributes[category._id].map((attr, attrIndex) => {
+          {categoryAttributes[category._id]?.map((attr, attrIndex) => {
+            const existingAttr = existingAttrMap[attr.name || attr.attributeName];
             const attributeId = attr._id || attr.attributeId;
-            const attributeName = attr.name || attr.attributeName;
-            
-            const existingAttr = form.categoryAttributes?.find(
-              ca => ca.attributeId === attributeId
-            );
-            const fieldValue = existingAttr?.value || '';
             
             return (
               <div key={`${category._id}-${attrIndex}`} className="col-md-6">
                 <label className="form-label fw-medium">
-                  {attributeName}
+                  {attr.name || attr.attributeName}
                   {attr.isRequired && <span className="text-danger ms-1">*</span>}
                   <small className="text-muted ms-2">
                     ({attr.type})
+                    {attr.unit && ` in ${attr.unit}`}
                   </small>
                 </label>
                 
-                {renderAttributeInput(attr, category._id, attrIndex)}
+                {renderAttributeInput(
+                  attr, 
+                  category._id, 
+                  attrIndex, 
+                  'form', 
+                  existingAttr,
+                  isAttrInvalid,
+                  handleAttrBlur
+                )}
                 
-                {/* Required field error */}
-                {attr.isRequired && !fieldValue && form.category && (
+                {/* Required field error - only show after blur */}
+                {isAttrInvalid(attr, existingAttr?.value) && (
                   <div className="text-danger small mt-1">
                     <i className="fas fa-exclamation-circle me-1"></i>
-                    {attributeName} is required
+                    {attr.name || attr.attributeName} is required
                   </div>
                 )}
               </div>
             );
           })}
         </div>
+        
+        <div className="mt-3 text-muted small">
+          <i className="fas fa-info-circle me-1"></i>
+          These attributes are specific to the selected category and will be displayed on the product page.
+        </div>
       </div>
     );
   };
 
   /* ================= RENDER ATTRIBUTE INPUT ================= */
-  const renderAttributeInput = (attr, categoryId, attrIndex) => {
+  const renderAttributeInput = (attr, categoryId, attrIndex, level = 'form', existingAttr, isInvalid, onBlur) => {
     const attributeId = attr._id || attr.attributeId;
     const attributeName = attr.name || attr.attributeName;
     
-    const existingAttr = form.categoryAttributes?.find(
-      ca => ca.attributeId === attributeId
-    );
-    const fieldValue = existingAttr?.value || '';
+    let fieldValue = '';
+    if (level === 'form') {
+      // First check form.categoryAttributes array
+      const formAttr = form.categoryAttributes?.find(
+        ca => ca.attributeId === attributeId
+      );
+      
+      // If not found, check existingAttr from productData
+      fieldValue = formAttr?.value || existingAttr?.value || '';
+    }
 
     const handleInputChange = (value) => {
-      setForm(prev => {
-        const existingIndex = prev.categoryAttributes.findIndex(
-          ca => ca.attributeId === attributeId
-        );
-        
-        if (existingIndex >= 0) {
-          const updatedAttributes = [...prev.categoryAttributes];
-          updatedAttributes[existingIndex] = {
-            ...updatedAttributes[existingIndex],
-            value: value,
-            updatedAt: new Date()
-          };
+      if (level === 'form') {
+        setForm(prev => {
+          const existingIndex = prev.categoryAttributes.findIndex(
+            ca => ca.attributeId === attributeId
+          );
           
-          return {
-            ...prev,
-            categoryAttributes: updatedAttributes
-          };
-        } else {
-          const newAttribute = {
-            attributeId: attributeId,
-            attributeName: attributeName,
-            label: attributeName,
-            type: attr.type || 'text',
-            value: value,
-            options: attr.values || [],
-            unit: attr.unit || '',
-            isRequired: attr.isRequired || false
-          };
-          
-          return {
-            ...prev,
-            categoryAttributes: [...prev.categoryAttributes, newAttribute]
-          };
-        }
-      });
+          if (existingIndex >= 0) {
+            const updatedAttributes = [...prev.categoryAttributes];
+            updatedAttributes[existingIndex] = {
+              ...updatedAttributes[existingIndex],
+              value: value,
+              updatedAt: new Date()
+            };
+            
+            return {
+              ...prev,
+              categoryAttributes: updatedAttributes
+            };
+          } else {
+            const newAttribute = {
+              attributeId: attributeId,
+              attributeName: attributeName,
+              label: attributeName,
+              type: attr.type || 'text',
+              value: value,
+              options: attr.values || [],
+              unit: attr.unit || '',
+              isRequired: attr.isRequired || false
+            };
+            
+            return {
+              ...prev,
+              categoryAttributes: [...prev.categoryAttributes, newAttribute]
+            };
+          }
+        });
+      }
+    };
+
+    // Determine if field should show as invalid
+    const shouldShowInvalid = isInvalid ? isInvalid(attr, fieldValue) : false;
+
+    const inputProps = {
+      className: `form-control ${shouldShowInvalid ? 'is-invalid' : ''}`,
+      value: fieldValue,
+      onChange: (e) => handleInputChange(e.target.value),
+      placeholder: `Enter ${attributeName}`,
+      required: attr.isRequired,
+      onBlur: () => onBlur && onBlur(attributeId) // This is where onBlur gets called
     };
 
     switch (attr.type) {
       case 'select':
         return (
           <select
-            className={`form-select ${attr.isRequired && !fieldValue ? 'is-invalid' : ''}`}
-            value={fieldValue}
-            onChange={(e) => handleInputChange(e.target.value)}
-            required={attr.isRequired}
+            {...inputProps}
+            className={`form-select ${shouldShowInvalid ? 'is-invalid' : ''}`}
           >
             <option value="">-- Select {attributeName} --</option>
             {attr.values && attr.values.map((value, index) => (
@@ -1216,10 +1515,8 @@ const AddProduct = () => {
         return (
           <div>
             <select
-              className={`form-select ${attr.isRequired && !fieldValue ? 'is-invalid' : ''}`}
-              value={fieldValue}
-              onChange={(e) => handleInputChange(e.target.value)}
-              required={attr.isRequired}
+              {...inputProps}
+              className={`form-select ${shouldShowInvalid ? 'is-invalid' : ''}`}
             >
               <option value="">-- Select Color --</option>
               {attr.values && attr.values.length > 0 ? (
@@ -1256,10 +1553,118 @@ const AddProduct = () => {
         return (
           <input
             type="number"
-            className={`form-control ${attr.isRequired && !fieldValue ? 'is-invalid' : ''}`}
-            value={fieldValue}
-            onChange={(e) => handleInputChange(e.target.value)}
-            placeholder={`Enter ${attributeName}`}
+            {...inputProps}
+            min="0"
+          />
+        );
+
+      case 'text':
+      default:
+        return (
+          <input
+            type="text"
+            {...inputProps}
+          />
+        );
+    }
+  };
+
+  /* ================= RENDER VARIANT ATTRIBUTE INPUT ================= */
+  const renderVariantAttributeInput = (variant, variantIndex, attr, attrIndex) => {
+    const handleVariantAttrChange = (value) => {
+      handleVariantChange(variantIndex, 'categoryAttributes', {
+        attrIndex,
+        field: 'value',
+        value
+      });
+    };
+
+    const handleVariantAttrBlur = () => {
+      setTouchedVariants(prev => ({
+        ...prev,
+        [`${variantIndex}_${attrIndex}`]: true
+      }));
+    };
+
+    // SAFELY check if the touched state exists
+    const isAttrInvalid = () => {
+      const touchedKey = `${variantIndex}_${attrIndex}`;
+      const isTouched = touchedVariants[touchedKey] || false;
+      
+      return attr.isRequired && 
+            isTouched && 
+            (!attr.value || attr.value.trim() === '');
+    };
+
+    const shouldShowInvalid = isAttrInvalid();
+
+    switch (attr.type) {
+      case 'select':
+        return (
+          <select
+            className={`form-select form-select-sm ${shouldShowInvalid ? 'is-invalid' : ''}`}
+            value={attr.value || ''}
+            onChange={(e) => handleVariantAttrChange(e.target.value)}
+            onBlur={handleVariantAttrBlur}
+            required={attr.isRequired}
+          >
+            <option value="">-- Select {attr.attributeName} --</option>
+            {attr.options && attr.options.map((value, optIndex) => (
+              <option key={optIndex} value={value}>{value}</option>
+            ))}
+          </select>
+        );
+
+      case 'color':
+        return (
+          <div>
+            <select
+              className={`form-select form-select-sm ${shouldShowInvalid ? 'is-invalid' : ''}`}
+              value={attr.value || ''}
+              onChange={(e) => handleVariantAttrChange(e.target.value)}
+              onBlur={handleVariantAttrBlur}
+              required={attr.isRequired}
+            >
+              <option value="">-- Select Color --</option>
+              {attr.options && attr.options.length > 0 ? (
+                attr.options.map((value, optIndex) => (
+                  <option key={optIndex} value={value}>{value}</option>
+                ))
+              ) : (
+                <>
+                  <option value="Red">Red</option>
+                  <option value="Blue">Blue</option>
+                  <option value="Green">Green</option>
+                  <option value="Black">Black</option>
+                  <option value="White">White</option>
+                </>
+              )}
+            </select>
+            {attr.value && (
+              <div className="mt-1">
+                <span 
+                  className="color-preview d-inline-block rounded-circle border me-1"
+                  style={{
+                    width: '20px',
+                    height: '20px',
+                    backgroundColor: attr.value.toLowerCase(),
+                  }}
+                ></span>
+                <span className="text-muted small">{attr.value}</span>
+              </div>
+            )}
+          </div>
+        );
+
+      case 'number':
+        return (
+          <input
+            type="number"
+            className={`form-control form-control-sm ${shouldShowInvalid ? 'is-invalid' : ''}`}
+            value={attr.value || ''}
+            onChange={(e) => handleVariantAttrChange(e.target.value)}
+            onBlur={handleVariantAttrBlur}
+            placeholder={`Enter ${attr.attributeName}`}
             required={attr.isRequired}
             min="0"
           />
@@ -1270,10 +1675,11 @@ const AddProduct = () => {
         return (
           <input
             type="text"
-            className={`form-control ${attr.isRequired && !fieldValue ? 'is-invalid' : ''}`}
-            value={fieldValue}
-            onChange={(e) => handleInputChange(e.target.value)}
-            placeholder={`Enter ${attributeName}`}
+            className={`form-control form-control-sm ${shouldShowInvalid ? 'is-invalid' : ''}`}
+            value={attr.value || ''}
+            onChange={(e) => handleVariantAttrChange(e.target.value)}
+            onBlur={handleVariantAttrBlur}
+            placeholder={`Enter ${attr.attributeName}`}
             required={attr.isRequired}
           />
         );
@@ -1348,25 +1754,57 @@ const AddProduct = () => {
     }));
 
     // Auto-update product type based on variants
-    if (name === 'productType' && value === 'simple') {
-      setVariants([{
-        variantSku: '',
-        variantName: '',
-        color: '',
-        size: '',
-        storage: '',
-        ram: '',
-        material: '',
-        price: '',
-        discountedPrice: '',
-        stockQuantity: '',
-        images: [],
-        thumbnail: '',
-        isDefault: true,
-        isActive: true
-      }]);
-      
-      setForm(prev => ({ ...prev, stockQuantity: '' }));
+    if (name === 'productType') {
+      if (value === 'simple') {
+        // Reset to single variant
+        const leafCategory = categoryLevels.find(level => level.isLeaf && level.selectedCategory);
+        const categoryAttrs = leafCategory ? getCategoryAttributesForVariant(leafCategory.selectedCategory) : [];
+        
+        // For simple products, move attributes to form level
+        if (leafCategory && categoryAttrs.length > 0) {
+          setForm(prev => ({
+            ...prev,
+            categoryAttributes: categoryAttrs
+          }));
+        }
+        
+        setVariants([{
+          variantSku: '',
+          variantName: '',
+          color: '',
+          size: '',
+          storage: '',
+          ram: '',
+          material: '',
+          price: '',
+          discountedPrice: '',
+          stockQuantity: '',
+          images: [],
+          thumbnail: '',
+          categoryAttributes: [], // Clear variant attributes
+          isDefault: true,
+          isActive: true
+        }]);
+        
+        setForm(prev => ({ ...prev, stockQuantity: '' }));
+      } else if (value === 'variable') {
+        // For variable products, move attributes from form to variants
+        const leafCategory = categoryLevels.find(level => level.isLeaf && level.selectedCategory);
+        const categoryAttrs = leafCategory ? getCategoryAttributesForVariant(leafCategory.selectedCategory) : [];
+        
+        // Clear form-level attributes
+        setForm(prev => ({
+          ...prev,
+          categoryAttributes: []
+        }));
+        
+        // Add attributes to all variants
+        const updatedVariants = variants.map(variant => ({
+          ...variant,
+          categoryAttributes: [...categoryAttrs]
+        }));
+        setVariants(updatedVariants);
+      }
     }
 
     // Validate on change if field has been touched
@@ -1392,6 +1830,40 @@ const AddProduct = () => {
           dimensions: {
             ...prev.specifications.dimensions,
             [dimensionField]: value
+          }
+        }
+      }));
+    } else if (name.startsWith('weight.')) {
+      const weightField = name.split('.')[1];
+      setForm(prev => ({
+        ...prev,
+        specifications: {
+          ...prev.specifications,
+          weight: {
+            ...prev.specifications.weight,
+            [weightField]: value
+          }
+        }
+      }));
+    } else if (name === 'dimensionUnit') {
+      setForm(prev => ({
+        ...prev,
+        specifications: {
+          ...prev.specifications,
+          dimensions: {
+            ...prev.specifications.dimensions,
+            unit: value
+          }
+        }
+      }));
+    } else if (name === 'weightUnit') {
+      setForm(prev => ({
+        ...prev,
+        specifications: {
+          ...prev.specifications,
+          weight: {
+            ...prev.specifications.weight,
+            unit: value
           }
         }
       }));
@@ -1429,14 +1901,31 @@ const AddProduct = () => {
   /* ================= HANDLE VARIANTS CHANGE ================= */
   const handleVariantChange = (index, field, value) => {
     const newVariants = [...variants];
-    newVariants[index] = {
-      ...newVariants[index],
-      [field]: value
-    };
+    
+    if (field === 'categoryAttributes') {
+      // Special handling for category attributes array updates
+      const { attrIndex, field: attrField, value: attrValue } = value;
+      
+      newVariants[index] = {
+        ...newVariants[index],
+        categoryAttributes: newVariants[index].categoryAttributes.map((attr, i) => 
+          i === attrIndex ? { ...attr, [attrField]: attrValue } : attr
+        )
+      };
+    } else {
+      newVariants[index] = {
+        ...newVariants[index],
+        [field]: value
+      };
+    }
+    
     setVariants(newVariants);
   };
 
   const addVariant = () => {
+    const leafCategory = categoryLevels.find(level => level.isLeaf && level.selectedCategory);
+    const categoryAttrs = leafCategory ? getCategoryAttributesForVariant(leafCategory.selectedCategory) : [];
+    
     setVariants([
       ...variants,
       {
@@ -1452,11 +1941,12 @@ const AddProduct = () => {
         stockQuantity: '',
         images: [],
         thumbnail: '',
+        categoryAttributes: categoryAttrs, // Include category attributes
         isDefault: false,
         isActive: true
       }
     ]);
-    notify.success('New variant added');
+    notify.success('New variant added with category attributes');
   };
 
   const removeVariant = (index) => {
@@ -1597,6 +2087,24 @@ const AddProduct = () => {
     }
   };
 
+  /* ================= FORMAT WEIGHT DISPLAY ================= */
+  const formatWeight = () => {
+    if (!form.specifications.weight?.value) return 'Not specified';
+    
+    const unitLabels = {
+      'g': 'g',
+      'kg': 'kg',
+      'lb': 'lb',
+      'oz': 'oz',
+      'mg': 'mg'
+    };
+    
+    const value = parseFloat(form.specifications.weight.value);
+    const unit = form.specifications.weight.unit || 'g';
+    
+    return `${value.toLocaleString()} ${unitLabels[unit] || unit}`;
+  };
+
   /* ================= REMOVE MAIN IMAGE ================= */
   const removeMainImage = () => {
     setImageFile(null);
@@ -1697,8 +2205,8 @@ const AddProduct = () => {
       }
     });
 
-    // Validate category attributes
-    if (form.categoryAttributes && form.categoryAttributes.length > 0) {
+    // Validate category attributes for simple products
+    if (form.productType === 'simple' && form.categoryAttributes && form.categoryAttributes.length > 0) {
       form.categoryAttributes.forEach((attr, index) => {
         if (attr.isRequired && (!attr.value || attr.value.trim() === '')) {
           newErrors[`category_attr_${index}`] = `${attr.attributeName} is required`;
@@ -1717,6 +2225,16 @@ const AddProduct = () => {
         if (!variant.price || isNaN(variant.price) || parseFloat(variant.price) < 0) {
           newErrors[`variantPrice_${index}`] = 'Valid variant price is required';
           isValid = false;
+        }
+        
+        // Validate variant category attributes
+        if (variant.categoryAttributes && variant.categoryAttributes.length > 0) {
+          variant.categoryAttributes.forEach((attr, attrIndex) => {
+            if (attr.isRequired && (!attr.value || attr.value.trim() === '')) {
+              newErrors[`variant_attr_${index}_${attrIndex}`] = `${attr.attributeName} is required for variant ${index + 1}`;
+              isValid = false;
+            }
+          });
         }
       });
     }
@@ -1791,76 +2309,71 @@ const AddProduct = () => {
         formData.append(field, value === true || value === 'true' ? 'true' : 'false');
       });
 
-      // Add category hierarchy
+      // Add category hierarchy as JSON
       if (form.categoryHierarchy && form.categoryHierarchy.length > 0) {
         formData.append('categoryHierarchy', JSON.stringify(form.categoryHierarchy));
       }
 
-      // Add category attributes
-      if (form.categoryAttributes && form.categoryAttributes.length > 0) {
-        const validAttributes = form.categoryAttributes.filter(
-          attr => attr.value !== undefined && attr.value !== null && attr.value !== ''
-        );
-        
-        if (validAttributes.length > 0) {
-          const formattedAttributes = validAttributes.map(attr => ({
-            attributeId: attr.attributeId,
-            attributeName: attr.attributeName,
-            label: attr.label || attr.attributeName,
-            type: attr.type || 'text',
-            value: attr.value,
-            options: attr.options || [],
-            unit: attr.unit || ''
-          }));
+      // Handle category attributes based on product type
+      if (form.productType === 'simple') {
+        // Simple product: use form-level attributes
+        if (form.categoryAttributes && form.categoryAttributes.length > 0) {
+          const validAttributes = form.categoryAttributes.filter(
+            attr => attr.value !== undefined && attr.value !== null && attr.value !== ''
+          );
           
-          formData.append('categoryAttributes', JSON.stringify(formattedAttributes));
+          if (validAttributes.length > 0) {
+            const formattedAttributes = validAttributes.map(attr => ({
+              attributeId: attr.attributeId,
+              attributeName: attr.attributeName,
+              label: attr.label || attr.attributeName,
+              type: attr.type || 'text',
+              value: attr.value,
+              options: attr.options || [],
+              unit: attr.unit || ''
+            }));
+            
+            formData.append('categoryAttributes', JSON.stringify(formattedAttributes));
+          }
         }
+      } else {
+        // Variable product: clear form-level attributes
+        formData.append('categoryAttributes', JSON.stringify([]));
       }
 
       // Add specifications (excluding category attributes)
-      const cleanSpecifications = { ...form.specifications };
-      Object.keys(cleanSpecifications).forEach(key => {
-        if (key.startsWith('category_')) {
-          delete cleanSpecifications[key];
+      const processSpecifications = () => {
+      const specs = {
+        weight: form.specifications.weight || { value: '', unit: 'g' },
+        dimensions: form.specifications.dimensions || { 
+          length: '', 
+          width: '', 
+          height: '', 
+          unit: 'cm' 
+        },
+        warrantyPeriod: form.specifications.warrantyPeriod || '1 Year',
+        isReturnable: form.specifications.isReturnable ?? true,
+        returnWindow: parseInt(form.specifications.returnWindow) || 7,
+        shippingClass: form.specifications.shippingClass || 'standard'
+      };
+      
+      // Convert numeric values
+      if (specs.weight.value) {
+        specs.weight.value = parseFloat(specs.weight.value);
+      }
+      
+      ['length', 'width', 'height'].forEach(dim => {
+        if (specs.dimensions[dim]) {
+          specs.dimensions[dim] = parseFloat(specs.dimensions[dim]);
         }
       });
       
-      const defaultSpecifications = {
-        weight: '',
-        dimensions: { length: '', width: '', height: '' },
-        warrantyPeriod: '1 Year',
-        isReturnable: true,
-        returnWindow: 7,
-        shippingClass: 'standard'
-      };
-      
-      const finalSpecifications = {
-        ...defaultSpecifications,
-        ...cleanSpecifications
-      };
-      
-      if (finalSpecifications.dimensions) {
-        ['length', 'width', 'height'].forEach(dim => {
-          if (finalSpecifications.dimensions[dim]) {
-            const num = parseFloat(finalSpecifications.dimensions[dim]);
-            finalSpecifications.dimensions[dim] = isNaN(num) ? '' : num;
-          }
-        });
-      }
-      
-      if (finalSpecifications.weight) {
-        const num = parseFloat(finalSpecifications.weight);
-        finalSpecifications.weight = isNaN(num) ? '' : num;
-      }
-      
-      if (finalSpecifications.returnWindow) {
-        const num = parseInt(finalSpecifications.returnWindow);
-        finalSpecifications.returnWindow = isNaN(num) ? 7 : num;
-      }
-      
-      formData.append('specifications', JSON.stringify(finalSpecifications));
+      return specs;
+    };
 
-      // Add highlights
+    formData.append('specifications', JSON.stringify(processSpecifications()));
+
+      // Add highlights as JSON
       const validHighlights = highlights.filter(h => h && h.trim() !== '');
       if (validHighlights.length > 0) {
         formData.append('highlights', JSON.stringify(validHighlights.map(h => h.trim())));
@@ -1884,7 +2397,9 @@ const AddProduct = () => {
       if (galleryPreviews.some(preview => !preview.startsWith('blob:'))) {
         const existingGallery = galleryPreviews
           .filter(preview => !preview.startsWith('blob:'))
-          .map(preview => ({ url: preview.replace('http://localhost:8000', '') }));
+          .map(preview => ({ 
+            url: preview.replace('http://localhost:8000', '') 
+          }));
         
         if (existingGallery.length > 0) {
           formData.append('gallery', JSON.stringify(existingGallery));
@@ -1913,9 +2428,29 @@ const AddProduct = () => {
           processedVariant.variantName = String(processedVariant.variantName || '').trim();
           processedVariant.variantSku = String(processedVariant.variantSku || '').trim();
           
-          ['color', 'size', 'storage', 'ram', 'material'].forEach(field => {
-            processedVariant[field] = String(processedVariant[field] || '').trim();
-          });
+          // Process variant category attributes
+          if (processedVariant.categoryAttributes && processedVariant.categoryAttributes.length > 0) {
+            processedVariant.categoryAttributes = processedVariant.categoryAttributes
+              .filter(attr => attr.value !== undefined && attr.value !== null && attr.value !== '')
+              .map(attr => ({
+                attributeId: attr.attributeId,
+                attributeName: attr.attributeName,
+                label: attr.label || attr.attributeName,
+                type: attr.type || 'text',
+                value: attr.value,
+                options: attr.options || [],
+                unit: attr.unit || ''
+              }));
+          } else {
+            processedVariant.categoryAttributes = [];
+          }
+          
+          // Remove old fields that are no longer needed
+          delete processedVariant.color;
+          delete processedVariant.size;
+          delete processedVariant.storage;
+          delete processedVariant.ram;
+          delete processedVariant.material;
           
           processedVariant.isDefault = processedVariant.isDefault === true || processedVariant.isDefault === 'true';
           processedVariant.isActive = processedVariant.isActive !== false;
@@ -2024,7 +2559,15 @@ const AddProduct = () => {
     { id: 'basic', label: 'Basic Info', icon: 'fa-info-circle' },
     { id: 'pricing', label: 'Pricing', icon: 'fa-tag' },
     { id: 'inventory', label: 'Inventory', icon: 'fa-warehouse' },
-    { id: 'attributes', label: 'Attributes', icon: 'fa-list' },
+    { 
+      id: 'attributes', 
+      label: 'Attributes', 
+      icon: 'fa-list',
+      // Optional: Add badge for category attributes count
+      badge: form.productType === 'simple' && form.categoryAttributes?.length > 0 
+        ? form.categoryAttributes.length 
+        : null
+    },
     { id: 'media', label: 'Media', icon: 'fa-images' },
     { id: 'seo', label: 'SEO', icon: 'fa-search' }
   ];
@@ -2121,6 +2664,9 @@ const AddProduct = () => {
                       >
                         <i className={`fas ${tab.icon} me-1`}></i>
                         {tab.label}
+                        {tab.badge && (
+                          <span className="badge bg-success ms-1">{tab.badge}</span>
+                        )}
                       </button>
                     </li>
                   ))}
@@ -2222,6 +2768,7 @@ const AddProduct = () => {
                         </div>
                         
                         {renderCategoryDropdowns()}
+                        {form.productType === 'simple' && renderCategoryAttributes()}
                       </div>
 
                       <div className="col-md-6">
@@ -2341,7 +2888,7 @@ const AddProduct = () => {
                               onClick={calculateDiscount}
                               title="Apply selected discount"
                             >
-                              <i className="fas fa-percentage"></i>
+                              <FaPercent />
                             </button>
                           )}
                         </div>
@@ -2421,7 +2968,7 @@ const AddProduct = () => {
                               }}
                               title="Remove discount"
                             >
-                              <i className="fas fa-times"></i>
+                              <FaTimes />
                             </button>
                           )}
                         </div>
@@ -2588,7 +3135,7 @@ const AddProduct = () => {
                                       className="btn btn-sm btn-outline-danger"
                                       onClick={() => removeVariant(index)}
                                     >
-                                      <i className="fas fa-trash"></i>
+                                      <FaTrash />
                                     </button>
                                   )}
                                 </div>
@@ -2619,39 +3166,6 @@ const AddProduct = () => {
                                       value={variant.variantName}
                                       onChange={(e) => handleVariantChange(index, 'variantName', e.target.value)}
                                       placeholder="e.g., Black, 256GB"
-                                    />
-                                  </div>
-                                  
-                                  <div className="col-md-4">
-                                    <label className="form-label">Color</label>
-                                    <input
-                                      type="text"
-                                      className="form-control"
-                                      value={variant.color}
-                                      onChange={(e) => handleVariantChange(index, 'color', e.target.value)}
-                                      placeholder="Black"
-                                    />
-                                  </div>
-                                  
-                                  <div className="col-md-4">
-                                    <label className="form-label">Size</label>
-                                    <input
-                                      type="text"
-                                      className="form-control"
-                                      value={variant.size}
-                                      onChange={(e) => handleVariantChange(index, 'size', e.target.value)}
-                                      placeholder="M"
-                                    />
-                                  </div>
-                                  
-                                  <div className="col-md-4">
-                                    <label className="form-label">Storage</label>
-                                    <input
-                                      type="text"
-                                      className="form-control"
-                                      value={variant.storage}
-                                      onChange={(e) => handleVariantChange(index, 'storage', e.target.value)}
-                                      placeholder="256GB"
                                     />
                                   </div>
                                   
@@ -2712,6 +3226,46 @@ const AddProduct = () => {
                                       </label>
                                     </div>
                                   </div>
+                                  
+                                  {/* VARIANT CATEGORY ATTRIBUTES */}
+                                  {variant.categoryAttributes && variant.categoryAttributes.length > 0 && (
+                                    <div className="col-md-12 mt-3">
+                                      <div className="card border-info">
+                                        <div className="card-header bg-info text-white py-1 d-flex justify-content-between">
+                                          <small>
+                                            <i className="fas fa-tags me-1"></i>
+                                            Category Attributes for this Variant
+                                          </small>
+                                          <small className="badge bg-light text-dark">
+                                            {variant.categoryAttributes.length} attribute(s)
+                                          </small>
+                                        </div>
+                                        <div className="card-body py-2">
+                                          
+                                          <div className="row g-2">
+                                            {variant.categoryAttributes.map((attr, attrIndex) => (
+                                              <div key={attrIndex} className="col-md-6">
+                                                <label className="form-label small mb-1">
+                                                  {attr.attributeName}
+                                                  {attr.isRequired && <span className="text-danger ms-1">*</span>}
+                                                  <small className="text-muted ms-2">
+                                                    ({attr.type})
+                                                  </small>
+                                                </label>
+                                                {renderVariantAttributeInput(variant, index, attr, attrIndex)}
+                                                {attr.isRequired && !attr.value && (
+                                                  <div className="text-danger small mt-1">
+                                                    <i className="fas fa-exclamation-circle me-1"></i>
+                                                    {attr.attributeName} is required
+                                                  </div>
+                                                )}
+                                              </div>
+                                            ))}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -2752,7 +3306,7 @@ const AddProduct = () => {
                                 className="btn btn-outline-danger"
                                 onClick={() => removeHighlight(index)}
                               >
-                                <i className="fas fa-trash"></i>
+                                <FaTrash />
                               </button>
                             )}
                           </div>
@@ -2772,53 +3326,168 @@ const AddProduct = () => {
                           Specifications & Additional Info
                         </h6>
                         <div className="row g-3">
-                          <div className="col-md-4">
-                            <label className="form-label">Weight (grams)</label>
-                            <input
-                              type="number"
-                              className="form-control"
-                              name="weight"
-                              value={form.specifications.weight || ''}
-                              onChange={handleSpecificationChange}
-                              placeholder="e.g., 1500"
-                              min="0"
-                            />
+                          {/* WEIGHT SECTION */}
+                          <div className="card mb-3">
+                            <div className="card-header bg-light">
+                              <h6 className="mb-0">Weight</h6>
+                            </div>
+                            <div className="card-body">
+                              <div className="row g-3">
+                                <div className="col-md-6">
+                                  <label className="form-label">Weight Value</label>
+                                  <input
+                                    type="number"
+                                    className="form-control"
+                                    name="weight.value"
+                                    value={form.specifications.weight?.value || ''}
+                                    onChange={handleSpecificationChange}
+                                    placeholder="e.g., 1500"
+                                    min="0"
+                                    step="0.01"
+                                  />
+                                </div>
+                                <div className="col-md-6">
+                                  <label className="form-label">Weight Unit</label>
+                                  <select
+                                    className="form-select"
+                                    name="weightUnit"
+                                    value={form.specifications.weight?.unit || 'g'}
+                                    onChange={handleSpecificationChange}
+                                  >
+                                    {weightUnits.map(unit => (
+                                      <option key={unit.value} value={unit.value}>
+                                        {unit.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                
+                                {/* Weight Conversion Preview */}
+                                {form.specifications?.weight?.value && (
+                                  <div className="col-md-12">
+                                    <div className="alert alert-info small p-2">
+                                      <i className="fas fa-exchange-alt me-1"></i>
+                                      <strong>Weight Conversion:</strong>
+                                      <div className="row mt-1">
+                                        {weightUnits.map(unit => {
+                                          // Skip if it's the current unit
+                                          if (unit.value === form.specifications.weight?.unit) return null;
+                                          
+                                          // Safely get the values
+                                          const weightValue = form.specifications.weight?.value || 0;
+                                          const weightUnit = form.specifications.weight?.unit || 'g';
+                                          
+                                          // Only show if we have valid values
+                                          if (!weightValue || weightValue === '' || isNaN(parseFloat(weightValue))) {
+                                            return null;
+                                          }
+                                          
+                                          const converted = convertWeight(weightValue, weightUnit, unit.value);
+                                          
+                                          return (
+                                            <div key={unit.value} className="col-md-3 col-6">
+                                              <small>{converted.toFixed(2)} {unit.value}</small>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <div className="col-md-8">
-                            <label className="form-label">Dimensions (cm)</label>
-                            <div className="row g-2">
-                              <div className="col-4">
-                                <input
-                                  type="number"
-                                  className="form-control"
-                                  name="dimensions.length"
-                                  value={form.specifications.dimensions?.length || ''}
-                                  onChange={handleSpecificationChange}
-                                  placeholder="Length"
-                                  min="0"
-                                />
-                              </div>
-                              <div className="col-4">
-                                <input
-                                  type="number"
-                                  className="form-control"
-                                  name="dimensions.width"
-                                  value={form.specifications.dimensions?.width || ''}
-                                  onChange={handleSpecificationChange}
-                                  placeholder="Width"
-                                  min="0"
-                                />
-                              </div>
-                              <div className="col-4">
-                                <input
-                                  type="number"
-                                  className="form-control"
-                                  name="dimensions.height"
-                                  value={form.specifications.dimensions?.height || ''}
-                                  onChange={handleSpecificationChange}
-                                  placeholder="Height"
-                                  min="0"
-                                />
+                          
+                          {/* DIMENSIONS SECTION */}
+                          <div className="card mb-3">
+                            <div className="card-header bg-light">
+                              <h6 className="mb-0">Dimensions</h6>
+                            </div>
+                            <div className="card-body">
+                              <div className="row g-3">
+                                <div className="col-md-3">
+                                  <label className="form-label">Length</label>
+                                  <input
+                                    type="number"
+                                    className="form-control"
+                                    name="dimensions.length"
+                                    value={form.specifications.dimensions?.length || ''}
+                                    onChange={handleSpecificationChange}
+                                    placeholder="Length"
+                                    min="0"
+                                    step="0.1"
+                                  />
+                                </div>
+                                <div className="col-md-3">
+                                  <label className="form-label">Width</label>
+                                  <input
+                                    type="number"
+                                    className="form-control"
+                                    name="dimensions.width"
+                                    value={form.specifications.dimensions?.width || ''}
+                                    onChange={handleSpecificationChange}
+                                    placeholder="Width"
+                                    min="0"
+                                    step="0.1"
+                                  />
+                                </div>
+                                <div className="col-md-3">
+                                  <label className="form-label">Height</label>
+                                  <input
+                                    type="number"
+                                    className="form-control"
+                                    name="dimensions.height"
+                                    value={form.specifications.dimensions?.height || ''}
+                                    onChange={handleSpecificationChange}
+                                    placeholder="Height"
+                                    min="0"
+                                    step="0.1"
+                                  />
+                                </div>
+                                <div className="col-md-3">
+                                  <label className="form-label">Unit</label>
+                                  <select
+                                    className="form-select"
+                                    name="dimensionUnit"
+                                    value={form.specifications.dimensions?.unit || 'cm'}
+                                    onChange={handleSpecificationChange}
+                                  >
+                                    {dimensionUnits.map(unit => (
+                                      <option key={unit.value} value={unit.value}>
+                                        {unit.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                
+                                {/* Dimensions Conversion Preview */}
+                                {form.specifications.dimensions?.length && 
+                                form.specifications.dimensions?.width && 
+                                form.specifications.dimensions?.height && (
+                                  <div className="col-md-12">
+                                    <div className="alert alert-info small p-2">
+                                      <i className="fas fa-ruler-combined me-1"></i>
+                                      <strong>Dimensions Preview:</strong>
+                                      <div className="row mt-1">
+                                        {dimensionUnits.map(unit => {
+                                          if (unit.value === form.specifications.dimensions?.unit) return null;
+                                          return (
+                                            <div key={unit.value} className="col-md-4">
+                                              <small>
+                                                {convertDimension(form.specifications.dimensions?.length, 
+                                                  form.specifications.dimensions?.unit, unit.value).toFixed(2)} {unit.value} ×
+                                                {convertDimension(form.specifications.dimensions?.width, 
+                                                  form.specifications.dimensions?.unit, unit.value).toFixed(2)} {unit.value} ×
+                                                {convertDimension(form.specifications.dimensions?.height, 
+                                                  form.specifications.dimensions?.unit, unit.value).toFixed(2)} {unit.value}
+                                              </small>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -2916,7 +3585,7 @@ const AddProduct = () => {
                                   className="btn btn-sm btn-outline-danger"
                                   onClick={removeMainImage}
                                 >
-                                  <i className="fas fa-trash me-1"></i> Remove
+                                  <FaTrash className="me-1" /> Remove
                                 </button>
                               </div>
                             </div>
@@ -2987,8 +3656,8 @@ const AddProduct = () => {
                                     type="button"
                                     className="btn btn-sm btn-danger position-absolute top-0 end-0"
                                     onClick={() => removeGalleryFile(index)}
-                                  >
-                                    <i className="fas fa-times"></i>
+                                    >
+                                      <FaTimes />
                                   </button>
                                 </div>
                               </div>
@@ -3194,6 +3863,20 @@ const AddProduct = () => {
                         </ul>
                       </div>
                     </>
+                  )}
+
+                  {activeTab === 'inventory' && form.productType === 'variable' && (
+                    <div className="alert alert-info small mb-0 py-2">
+                      <h6 className="mb-1">
+                        <i className="fas fa-cubes me-1"></i> Variable Product Attributes
+                      </h6>
+                      <ul className="mb-0 ps-3">
+                        <li>Category attributes appear under each variant</li>
+                        <li>Each variant can have different attribute values</li>
+                        <li>When you add a new variant, it automatically gets category attributes</li>
+                        <li>Required attributes must be filled for each variant</li>
+                      </ul>
+                    </div>
                   )}
 
                   {activeTab === 'media' && (
