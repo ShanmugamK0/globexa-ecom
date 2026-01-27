@@ -6,9 +6,7 @@ import {
   FaTimes,
   FaTrash,
   FaEdit,
-  FaEye,
   FaCheck,
-  FaTimes as FaTimesCircle,
   FaHome,
   FaAngleRight,
   FaImage,
@@ -19,6 +17,8 @@ import {
   FaGlobe,
   FaFlag
 } from 'react-icons/fa';
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 
 const Brands = () => {
   const [brands, setBrands] = useState([]);
@@ -72,7 +72,10 @@ const Brands = () => {
       }
     } catch (error) {
       console.error('Error fetching brands:', error);
-      alert('Failed to fetch brands. Please try again.');
+      toast.error('Failed to fetch brands. Please try again.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } finally {
       setIsLoading(false);
     }
@@ -115,28 +118,82 @@ const Brands = () => {
   };
 
   const handleDeleteBrand = async (brandId, brandName) => {
-    if (!window.confirm(`Are you sure you want to delete "${brandName}"? This action cannot be undone.`)) {
-      return;
-    }
+    // Custom confirmation toast
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Deletion</div>
+        <div>Are you sure you want to delete "{brandName}"?</div>
+        <div className="mt-2 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithDelete(brandId, brandName);
+            }}
+          >
+            Yes, Delete
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+      }
+    );
+  };
 
-    try {
-      await axios.delete(
-        `http://localhost:8000/api/brands/${brandId}`,
-        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
-      );
-      
-      setSelectedBrands(prev => prev.filter(id => id !== brandId));
-      fetchBrands();
-      alert('Brand deleted successfully!');
-    } catch (error) {
-      console.error(error);
-      alert('Failed to delete brand. Please try again.');
-    }
+  const proceedWithDelete = async (brandId, brandName) => {
+    const deletePromise = axios.delete(
+      `http://localhost:8000/api/brands/${brandId}`,
+      { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
+    );
+
+    toast.promise(
+      deletePromise,
+      {
+        pending: {
+          render: 'Deleting brand...',
+          position: "top-right",
+        },
+        success: {
+          render: `"${brandName}" deleted successfully!`,
+          type: "success",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedBrands(prev => prev.filter(id => id !== brandId));
+            fetchBrands();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete brand. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
   };
 
   const handleBulkDelete = async () => {
     if (selectedBrands.length === 0) {
-      alert('Please select at least one brand to delete.');
+      toast.warn('Please select at least one brand to delete.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
       return;
     }
 
@@ -145,26 +202,84 @@ const Brands = () => {
       .map(b => b.name)
       .join(', ');
 
-    if (!window.confirm(`Are you sure you want to delete ${selectedBrands.length} selected brand(s)?\n\nBrands: ${brandNames}`)) {
-      return;
-    }
+    const brandCount = selectedBrands.length;
+    
+    // Custom confirmation toast
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Bulk Deletion</div>
+        <div>Are you sure you want to delete {brandCount} selected brand(s)?</div>
+        <div className="mt-2 small text-muted">
+          Brands: {brandNames.length > 100 ? brandNames.substring(0, 100) + '...' : brandNames}
+        </div>
+        <div className="mt-3 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithBulkDelete();
+            }}
+          >
+            Yes, Delete All
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+        style: { maxWidth: '500px' }
+      }
+    );
+  };
 
-    try {
-      const deletePromises = selectedBrands.map(brandId =>
-        axios.delete(`http://localhost:8000/api/brands/${brandId}`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
-        })
-      );
+  const proceedWithBulkDelete = async () => {
+    const deletePromises = selectedBrands.map(brandId =>
+      axios.delete(`http://localhost:8000/api/brands/${brandId}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+      })
+    );
 
-      await Promise.all(deletePromises);
-      setSelectedBrands([]);
-      setSelectAll(false);
-      fetchBrands();
-      alert(`Successfully deleted ${selectedBrands.length} brand(s)!`);
-    } catch (error) {
-      console.error(error);
-      alert('Failed to delete some brands. Please try again.');
-    }
+    const bulkDeletePromise = Promise.all(deletePromises);
+
+    toast.promise(
+      bulkDeletePromise,
+      {
+        pending: {
+          render: `Deleting ${selectedBrands.length} brand(s)...`,
+          position: "top-right",
+        },
+        success: {
+          render: `Successfully deleted ${selectedBrands.length} brand(s)!`,
+          type: "success",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedBrands([]);
+            setSelectAll(false);
+            fetchBrands();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete some brands. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
   };
 
   const handleToggleFeatured = async (brandId, currentStatus) => {
@@ -175,10 +290,16 @@ const Brands = () => {
         { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
       );
       fetchBrands();
-      alert(`Brand ${!currentStatus ? 'added to' : 'removed from'} featured list!`);
+      toast.success(`Brand ${!currentStatus ? 'added to' : 'removed from'} featured list!`, {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } catch (error) {
       console.error(error);
-      alert('Failed to update brand status.');
+      toast.error('Failed to update brand status.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     }
   };
 
@@ -190,10 +311,16 @@ const Brands = () => {
         { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
       );
       fetchBrands();
-      alert(`Brand ${!currentStatus ? 'activated' : 'deactivated'}!`);
+      toast.success(`Brand ${!currentStatus ? 'activated' : 'deactivated'}!`, {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } catch (error) {
       console.error(error);
-      alert('Failed to update brand status.');
+      toast.error('Failed to update brand status.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     }
   };
 
@@ -201,6 +328,19 @@ const Brands = () => {
 
   return (
     <div className="container-fluid px-3 brands-container">
+      {/* Toast Container */}
+      <ToastContainer
+        position="top-right"
+        autoClose={3000}
+        hideProgressBar={false}
+        newestOnTop
+        closeOnClick
+        rtl={false}
+        pauseOnFocusLoss
+        draggable
+        pauseOnHover
+        theme="light"
+      />
 
       {/* Breadcrumbs */}
       <nav aria-label="breadcrumb" className="mb-3">
@@ -388,25 +528,25 @@ const Brands = () => {
                     
                     {/* Logo Column */}
                     <td className="img-col">
-                      <div className="brand-logo-wrapper">
+                      <div className="table-img-wrapper">
                         {brand.logo ? (
                           <img
                             src={`http://localhost:8000${brand.logo}`}
                             alt={brand.name}
-                            className="brand-logo"
+                            className="table-img"
                             loading="lazy"
                             onError={(e) => {
                               e.target.style.display = 'none';
                               e.target.parentElement.innerHTML = `
-                                <div class="brand-logo-placeholder">
-                                  <FaImage size={20} />
+                                <div class="table-img-placeholder">
+                                  <FaImage size={16} />
                                 </div>
                               `;
                             }}
                           />
                         ) : (
-                          <div className="brand-logo-placeholder">
-                            <FaImage size={20} className="text-muted" />
+                          <div className="table-img-placeholder">
+                            <FaImage size={16} className="text-muted" />
                           </div>
                         )}
                       </div>
@@ -641,7 +781,6 @@ const Brands = () => {
           </div>
         </div>
       )}
-
     </div>
   );
 };

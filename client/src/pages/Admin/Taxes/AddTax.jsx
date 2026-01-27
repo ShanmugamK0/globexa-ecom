@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 import {
   FaSave,
   FaTimes,
@@ -13,7 +15,9 @@ import {
   FaCheck,
   FaExclamationTriangle,
   FaShieldAlt,
-  FaBalanceScale
+  FaBalanceScale,
+  FaTrash,
+  FaEdit
 } from 'react-icons/fa';
 
 const AddTax = () => {
@@ -47,8 +51,8 @@ const AddTax = () => {
 
   // Tab configuration
   const tabs = [
-    { id: 'basic', label: 'Tax Details', icon: 'fa-percentage' },
-    { id: 'validation', label: 'Validation & Rules', icon: 'fa-shield-alt' }
+    { id: 'basic', label: 'Tax Details', icon: FaPercentage },
+    { id: 'validation', label: 'Validation & Rules', icon: FaShieldAlt }
   ];
 
   useEffect(() => {
@@ -93,10 +97,17 @@ const AddTax = () => {
           igst: tax.igst || '',
           isActive: tax.isActive ?? true
         });
+        toast.success('Tax data loaded successfully!', {
+          position: "top-right",
+          autoClose: 2000,
+        });
       }
     } catch (error) {
       console.error('Error fetching tax:', error);
-      alert('Failed to fetch tax details.');
+      toast.error('Failed to fetch tax details. Please try again.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } finally {
       setFetching(false);
     }
@@ -230,10 +241,65 @@ const AddTax = () => {
     return isValid;
   };
 
+  const showValidationErrors = () => {
+    if (Object.keys(errors).some(key => errors[key])) {
+      toast.error(
+        <div>
+          <div className="fw-bold">Please fix the following errors:</div>
+          <ul className="mb-0 mt-1 ps-3">
+            {Object.entries(errors).map(([field, error]) => 
+              error && <li key={field}>{error}</li>
+            )}
+          </ul>
+        </div>,
+        {
+          position: "top-center",
+          autoClose: 5000,
+          closeOnClick: false,
+          draggable: false,
+        }
+      );
+    }
+  };
+
+  const handleCancel = () => {
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Cancel</div>
+        <div>Are you sure you want to cancel? All unsaved changes will be lost.</div>
+        <div className="mt-3 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              navigate('/dashboard/taxes');
+            }}
+          >
+            Yes, Cancel
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Continue Editing
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+      }
+    );
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     
     if (!validateForm()) {
+      showValidationErrors();
       const firstErrorField = document.querySelector('.is-invalid');
       if (firstErrorField) {
         firstErrorField.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -253,41 +319,54 @@ const AddTax = () => {
         isActive: form.isActive
       };
 
-      let response;
-      if (isEditMode) {
-        response = await axios.put(
-          `http://localhost:8000/api/taxes/${id}`,
-          taxData,
-          {
-            headers: {
-              Authorization: `Bearer ${localStorage.getItem('token')}`
-            }
-          }
-        );
-      } else {
-        response = await axios.post(
-          'http://localhost:8000/api/taxes',
-          taxData,
-          {
-            headers: {
-              Authorization: `Bearer ${localStorage.getItem('token')}`
-            }
-          }
-        );
-      }
+      const savePromise = isEditMode
+        ? axios.put(`http://localhost:8000/api/taxes/${id}`, taxData, {
+            headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+          })
+        : axios.post('http://localhost:8000/api/taxes', taxData, {
+            headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+          });
 
-      if (response.data.success) {
-        alert(`Tax ${isEditMode ? 'updated' : 'created'} successfully!`);
-        navigate('/dashboard/taxes');
-      }
+      toast.promise(
+        savePromise,
+        {
+          pending: {
+            render: `${isEditMode ? 'Updating' : 'Creating'} tax slab...`,
+            position: "top-right",
+          },
+          success: {
+            render: `Tax "${form.name}" ${isEditMode ? 'updated' : 'created'} successfully!`,
+            type: "success",
+            position: "top-right",
+            autoClose: 3000,
+            icon: '✅',
+            onClose: () => {
+              navigate('/dashboard/taxes');
+            }
+          },
+          error: {
+            render({ data }) {
+              const errorMsg = data?.response?.data?.message || 
+                             data?.response?.data?.error ||
+                             `Failed to ${isEditMode ? 'update' : 'create'} tax. Please try again.`;
+              return (
+                <div>
+                  <div className="fw-bold">Error!</div>
+                  <div>{errorMsg}</div>
+                </div>
+              );
+            },
+            type: "error",
+            position: "top-right",
+            autoClose: 5000,
+            icon: '❌'
+          }
+        }
+      );
+
     } catch (error) {
       console.error('Error saving tax:', error);
-      
-      if (error.response?.data?.message) {
-        alert(error.response.data.message);
-      } else {
-        alert(`Failed to ${isEditMode ? 'update' : 'create'} tax. Please try again.`);
-      }
+      // Error is handled in toast.promise
     } finally {
       setLoading(false);
     }
@@ -300,6 +379,7 @@ const AddTax = () => {
     return (
       <div className="content-area">
         <div className="container-fluid">
+          <ToastContainer />
           <div className="text-center py-5">
             <div className="spinner-border text-primary" role="status">
               <span className="visually-hidden">Loading...</span>
@@ -314,6 +394,19 @@ const AddTax = () => {
   return (
     <div className="content-area" style={{ overflow: 'auto' }}>
       <div className="container-fluid">
+        <ToastContainer
+          position="top-right"
+          autoClose={3000}
+          hideProgressBar={false}
+          newestOnTop
+          closeOnClick
+          rtl={false}
+          pauseOnFocusLoss
+          draggable
+          pauseOnHover
+          theme="light"
+        />
+
         {/* Main Page Breadcrumbs */}
         <nav aria-label="breadcrumb" className="mb-3">
           <ol className="breadcrumb mb-0 p-3 bg-white rounded">
@@ -368,7 +461,7 @@ const AddTax = () => {
                         className={`nav-link ${activeTab === tab.id ? 'active' : ''}`}
                         onClick={() => setActiveTab(tab.id)}
                       >
-                        <i className={`fas ${tab.icon} me-1`}></i>
+                        <tab.icon className="me-1" />
                         {tab.label}
                       </button>
                     </li>
@@ -380,7 +473,7 @@ const AddTax = () => {
                 {/* Error Alert */}
                 {Object.keys(errors).some(key => errors[key]) && (
                   <div className="alert alert-danger alert-dismissible fade show" role="alert">
-                    <i className="fas fa-exclamation-triangle me-2"></i>
+                    <FaExclamationTriangle className="me-2" />
                     Please fix the errors below before submitting the form.
                     <button 
                       type="button" 
@@ -412,7 +505,7 @@ const AddTax = () => {
                         />
                         {errors.name && touched.name && (
                           <div className="invalid-feedback d-block">
-                            <i className="fas fa-exclamation-circle me-1"></i>
+                            <FaExclamationTriangle className="me-1" />
                             {errors.name}
                           </div>
                         )}
@@ -443,7 +536,7 @@ const AddTax = () => {
                         </div>
                         {errors.rate && touched.rate && (
                           <div className="invalid-feedback d-block">
-                            <i className="fas fa-exclamation-circle me-1"></i>
+                            <FaExclamationTriangle className="me-1" />
                             {errors.rate}
                           </div>
                         )}
@@ -474,7 +567,7 @@ const AddTax = () => {
                         </div>
                         {errors.cgst && touched.cgst && (
                           <div className="invalid-feedback d-block">
-                            <i className="fas fa-exclamation-circle me-1"></i>
+                            <FaExclamationTriangle className="me-1" />
                             {errors.cgst}
                           </div>
                         )}
@@ -505,7 +598,7 @@ const AddTax = () => {
                         </div>
                         {errors.sgst && touched.sgst && (
                           <div className="invalid-feedback d-block">
-                            <i className="fas fa-exclamation-circle me-1"></i>
+                            <FaExclamationTriangle className="me-1" />
                             {errors.sgst}
                           </div>
                         )}
@@ -536,7 +629,7 @@ const AddTax = () => {
                         </div>
                         {errors.igst && touched.igst && (
                           <div className="invalid-feedback d-block">
-                            <i className="fas fa-exclamation-circle me-1"></i>
+                            <FaExclamationTriangle className="me-1" />
                             {errors.igst}
                           </div>
                         )}
@@ -787,7 +880,7 @@ const AddTax = () => {
                           className="btn btn-outline-secondary me-2"
                           onClick={() => setActiveTab('basic')}
                         >
-                          <i className="fas fa-arrow-left me-1"></i> Previous
+                          <FaTimes className="me-1" /> Previous
                         </button>
                       )}
                       {activeTab !== 'validation' && (
@@ -796,7 +889,7 @@ const AddTax = () => {
                           className="btn btn-outline-primary"
                           onClick={() => setActiveTab('validation')}
                         >
-                          Next <i className="fas fa-arrow-right ms-1"></i>
+                          Next <FaAngleRight className="ms-1" />
                         </button>
                       )}
                     </div>
@@ -805,11 +898,7 @@ const AddTax = () => {
                       <button
                         type="button"
                         className="btn btn-outline-secondary me-2"
-                        onClick={() => {
-                          if (window.confirm('Are you sure? All unsaved changes will be lost.')) {
-                            navigate('/dashboard/taxes');
-                          }
-                        }}
+                        onClick={handleCancel}
                         disabled={loading}
                       >
                         <FaTimes className="me-1" /> Cancel
@@ -839,14 +928,14 @@ const AddTax = () => {
               <div className="card border-primary shadow-sm help-sidebar">
                 <div className="card-header bg-primary text-white py-2">
                   <h6 className="mb-0">
-                    <i className="fas fa-question-circle me-2"></i>
+                    <FaInfoCircle className="me-2" />
                     Tax Management Guide
                   </h6>
                 </div>
                 <div className="card-body small" style={{ maxHeight: 'calc(100vh - 150px)', overflowY: 'auto' }}>
                   
                   <div className="alert alert-info py-2 mb-3">
-                    <i className="fas fa-lightbulb me-2"></i>
+                    <FaInfoCircle className="me-2" />
                     <strong>Current Tab:</strong> {tabs.find(t => t.id === activeTab)?.label}
                   </div>
 
@@ -924,7 +1013,7 @@ const AddTax = () => {
                     className="btn btn-sm btn-outline-primary"
                     onClick={() => setShowHelp(false)}
                   >
-                    <i className="fas fa-eye-slash me-1"></i> Hide Help
+                    <FaTimes className="me-1" /> Hide Help
                   </button>
                 </div>
               </div>

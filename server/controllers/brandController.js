@@ -1,6 +1,8 @@
 // controllers/brandController.js
 import { Brand } from '../models/brandModel.js';
 import mongoose from 'mongoose';
+import fs from 'fs';
+import path from 'path';
 
 // ========= HELPERS =========
 const generateSlug = (name) =>
@@ -16,47 +18,71 @@ export const createBrand = async (req, res) => {
     const {
       name,
       description,
-      logo,
-      bannerImage,
       website,
       countryOfOrigin,
-      isFeatured,
-      isActive,
+      isFeatured = false,
+      isActive = true,
       metaTitle,
       metaDescription,
-      sortOrder
+      sortOrder = 0
     } = req.body;
 
+    // Validate required fields
     if (!name || name.trim() === '') {
-      return res.status(400).json({ success: false, message: 'Brand name is required' });
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Brand name is required' 
+      });
     }
 
-    const existing = await Brand.findOne({
+    // Check for existing brand with same name (case-insensitive)
+    const existingBrand = await Brand.findOne({
       name: { $regex: new RegExp(`^${name.trim()}$`, 'i') }
     });
 
-    if (existing) {
-      return res.status(400).json({ success: false, message: 'Brand already exists' });
+    if (existingBrand) {
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Brand with this name already exists' 
+      });
     }
 
+    // Generate unique slug
     const slug = generateSlug(name);
-    if (await Brand.findOne({ slug })) {
-      return res.status(400).json({ success: false, message: 'Brand slug already exists' });
+    const slugExists = await Brand.findOne({ slug });
+    if (slugExists) {
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Brand slug already exists, please choose a different name' 
+      });
     }
 
+    // Handle uploaded files
+    let logoPath = '';
+    let bannerPath = '';
+    
+    if (req.files?.logo) {
+      logoPath = req.files.logo[0].path;
+    }
+    
+    if (req.files?.bannerImage) {
+      bannerPath = req.files.bannerImage[0].path;
+    }
+
+    // Create new brand
     const brand = await Brand.create({
       name: name.trim(),
       slug,
-      description: description?.trim(),
-      logo,
-      bannerImage,
-      website: website?.trim(),
-      countryOfOrigin: countryOfOrigin?.trim(),
-      isFeatured: isFeatured || false,
-      isActive: isActive !== undefined ? isActive : true,
-      metaTitle: metaTitle?.trim(),
-      metaDescription: metaDescription?.trim(),
-      sortOrder
+      description: description?.trim() || '',
+      logo: logoPath ? `/${logoPath}` : '',
+      bannerImage: bannerPath ? `/${bannerPath}` : '',
+      website: website?.trim() || '',
+      countryOfOrigin: countryOfOrigin?.trim() || '',
+      isFeatured: Boolean(isFeatured),
+      isActive: Boolean(isActive),
+      metaTitle: metaTitle?.trim() || '',
+      metaDescription: metaDescription?.trim() || '',
+      sortOrder: parseInt(sortOrder) || 0
     });
 
     res.status(201).json({
@@ -66,7 +92,20 @@ export const createBrand = async (req, res) => {
     });
   } catch (error) {
     console.error('Create Brand Error:', error);
-    res.status(500).json({ success: false, message: 'Failed to create brand' });
+    
+    // Clean up uploaded files if error occurs
+    if (req.files?.logo) {
+      fs.unlink(req.files.logo[0].path, () => {});
+    }
+    if (req.files?.bannerImage) {
+      fs.unlink(req.files.bannerImage[0].path, () => {});
+    }
+    
+    res.status(500).json({ 
+      success: false, 
+      message: 'Failed to create brand',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
   }
 };
 
@@ -150,31 +189,119 @@ export const getBrandBySlug = async (req, res) => {
 export const updateBrand = async (req, res) => {
   try {
     const { id } = req.params;
-    const updates = req.body;
-
+    
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ success: false, message: 'Invalid brand ID' });
+      return res.status(400).json({ 
+        success: false, 
+        message: 'Invalid brand ID' 
+      });
     }
 
     const brand = await Brand.findById(id);
     if (!brand) {
-      return res.status(404).json({ success: false, message: 'Brand not found' });
+      return res.status(404).json({ 
+        success: false, 
+        message: 'Brand not found' 
+      });
     }
 
-    if (updates.name && updates.name !== brand.name) {
-      const slug = generateSlug(updates.name);
-      if (await Brand.findOne({ slug, _id: { $ne: id } })) {
-        return res.status(400).json({ success: false, message: 'Brand already exists' });
+    const {
+      name,
+      description,
+      website,
+      countryOfOrigin,
+      isFeatured,
+      isActive,
+      metaTitle,
+      metaDescription,
+      sortOrder
+    } = req.body;
+
+    // Check if name is being updated
+    if (name && name.trim() !== brand.name) {
+      // Check for duplicate brand name
+      const existingBrand = await Brand.findOne({
+        name: { $regex: new RegExp(`^${name.trim()}$`, 'i') },
+        _id: { $ne: id }
+      });
+
+      if (existingBrand) {
+        return res.status(400).json({ 
+          success: false, 
+          message: 'Another brand with this name already exists' 
+        });
       }
-      updates.slug = slug;
+
+      // Update slug if name changed
+      brand.slug = generateSlug(name);
+      brand.name = name.trim();
     }
 
-    Object.assign(brand, updates);
+    // Handle uploaded files
+    let logoDeleted = false;
+    let bannerDeleted = false;
+    
+    if (req.files?.logo) {
+      // Delete old logo if exists
+      if (brand.logo) {
+        const oldLogoPath = path.join(process.cwd(), brand.logo);
+        if (fs.existsSync(oldLogoPath)) {
+          fs.unlink(oldLogoPath, (err) => {
+            if (err) console.error('Error deleting old logo:', err);
+          });
+        }
+      }
+      brand.logo = `/${req.files.logo[0].path}`;
+      logoDeleted = true;
+    }
+    
+    if (req.files?.bannerImage) {
+      // Delete old banner if exists
+      if (brand.bannerImage) {
+        const oldBannerPath = path.join(process.cwd(), brand.bannerImage);
+        if (fs.existsSync(oldBannerPath)) {
+          fs.unlink(oldBannerPath, (err) => {
+            if (err) console.error('Error deleting old banner:', err);
+          });
+        }
+      }
+      brand.bannerImage = `/${req.files.bannerImage[0].path}`;
+      bannerDeleted = true;
+    }
+
+    // Update other fields
+    if (description !== undefined) brand.description = description.trim();
+    if (website !== undefined) brand.website = website.trim();
+    if (countryOfOrigin !== undefined) brand.countryOfOrigin = countryOfOrigin.trim();
+    if (isFeatured !== undefined) brand.isFeatured = Boolean(isFeatured);
+    if (isActive !== undefined) brand.isActive = Boolean(isActive);
+    if (metaTitle !== undefined) brand.metaTitle = metaTitle.trim();
+    if (metaDescription !== undefined) brand.metaDescription = metaDescription.trim();
+    if (sortOrder !== undefined) brand.sortOrder = parseInt(sortOrder) || 0;
+
     await brand.save();
 
-    res.json({ success: true, message: 'Brand updated', data: brand });
+    res.json({
+      success: true,
+      message: 'Brand updated successfully',
+      data: brand
+    });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Failed to update brand' });
+    console.error('Update Brand Error:', error);
+    
+    // Clean up uploaded files if error occurs
+    if (req.files?.logo) {
+      fs.unlink(req.files.logo[0].path, () => {});
+    }
+    if (req.files?.bannerImage) {
+      fs.unlink(req.files.bannerImage[0].path, () => {});
+    }
+    
+    res.status(500).json({ 
+      success: false, 
+      message: 'Failed to update brand',
+      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+    });
   }
 };
 

@@ -10,6 +10,7 @@ import {
   getFeaturedBrands,
   searchBrands
 } from '../controllers/brandController.js';
+import { uploadBrandImages } from '../config/multerConfig.js';
 
 const router = express.Router();
 
@@ -42,10 +43,10 @@ router.get('/:id', getBrandById);
  */
 
 // Create brand
-router.post('/', createBrand);
+router.post('/', uploadBrandImages, createBrand);
 
 // Update brand
-router.put('/:id', updateBrand);
+router.put('/:id', uploadBrandImages, updateBrand);
 
 // Delete brand (soft / hard)
 router.delete('/:id', deleteBrand);

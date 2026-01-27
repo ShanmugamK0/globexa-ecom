@@ -1168,7 +1168,7 @@ const AddProduct = () => {
                     <span className={`badge ${isLeaf ? 'bg-success' : 'bg-primary'} fs-6 py-2 px-3`}>
                       <i className={`fas ${isLeaf ? 'fa-leaf' : 'fa-folder'} me-1`}></i>
                       {cat.name}
-                      {isLeaf && <small className="ms-1">(Leaf)</small>}
+                      {/* {isLeaf && <small className="ms-1">(Leaf)</small>} */}
                     </span>
                   </React.Fragment>
                 );
@@ -2559,15 +2559,7 @@ const AddProduct = () => {
     { id: 'basic', label: 'Basic Info', icon: 'fa-info-circle' },
     { id: 'pricing', label: 'Pricing', icon: 'fa-tag' },
     { id: 'inventory', label: 'Inventory', icon: 'fa-warehouse' },
-    { 
-      id: 'attributes', 
-      label: 'Attributes', 
-      icon: 'fa-list',
-      // Optional: Add badge for category attributes count
-      badge: form.productType === 'simple' && form.categoryAttributes?.length > 0 
-        ? form.categoryAttributes.length 
-        : null
-    },
+    { id: 'attributes', label: 'Attributes', icon: 'fa-list' },
     { id: 'media', label: 'Media', icon: 'fa-images' },
     { id: 'seo', label: 'SEO', icon: 'fa-search' }
   ];

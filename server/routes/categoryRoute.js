@@ -10,8 +10,10 @@ import {
   bulkUpdateCategories,
   getCategoryTree,
   getFeaturedCategories,
-  searchCategories
+  searchCategories,
+  getParentChain
 } from '../controllers/categoryController.js';
+import { uploadCategoryImages } from '../config/multerConfig.js';
 
 const router = express.Router();
 
@@ -22,10 +24,11 @@ router.get('/featured', getFeaturedCategories);
 router.get('/search', searchCategories);
 router.get('/slug/:slug', getCategoryBySlug);
 router.get('/:id', getCategoryById);
+router.get('/parent-chain/:id', getParentChain);
 
 // Protected/Admin routes (add authentication middleware as needed)
-router.post('/', createCategory);
-router.put('/:id', updateCategory);
+router.post('/', uploadCategoryImages, createCategory);
+router.put('/:id', uploadCategoryImages, updateCategory);
 router.delete('/:id', deleteCategory);
 router.patch('/bulk-update', bulkUpdateCategories);
 

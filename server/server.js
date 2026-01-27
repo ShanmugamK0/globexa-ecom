@@ -9,6 +9,9 @@ import productRoute from './routes/productRoute.js';
 import dashboardRoute from './routes/dashboardRoute.js';
 import taxRoute from './routes/taxRoute.js';
 import discountRoute from './routes/discountRoute.js';
+import warehouseRoute from './routes/warehouseRoute.js';
+import supplierRoute from './routes/supplierRoute.js';
+import purchaseRoute from './routes/purchaseRoute.js';
 import path from 'path';
 
 dotenv.config();
@@ -29,6 +32,9 @@ app.use("/api/products", productRoute);
 app.use('/api/dashboard', dashboardRoute);
 app.use('/api/taxes', taxRoute);
 app.use('/api/discounts', discountRoute);
+app.use('/api/warehouses', warehouseRoute);
+app.use('/api/suppliers', supplierRoute);
+app.use('/api/purchases', purchaseRoute);
 
 app.listen(PORT, () => {
   connectDb();

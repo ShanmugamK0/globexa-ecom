@@ -14,12 +14,11 @@ import {
   FaChevronRight,
   FaPlus,
   FaStar,
-  FaFolder,
   FaBox,
-  FaList,
-  FaFilter,
-  FaSitemap
+  FaFolder
 } from 'react-icons/fa';
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 
 const Categories = () => {
   const [categories, setCategories] = useState([]);
@@ -74,7 +73,10 @@ const Categories = () => {
       }
     } catch (error) {
       console.error('Error fetching categories:', error);
-      alert('Failed to fetch categories. Please try again.');
+      toast.error('Failed to fetch categories. Please try again.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } finally {
       setIsLoading(false);
     }
@@ -166,28 +168,82 @@ const Categories = () => {
   };
 
   const handleDeleteCategory = async (categoryId, categoryName) => {
-    if (!window.confirm(`Are you sure you want to delete "${categoryName}"? This action cannot be undone.`)) {
-      return;
-    }
+    // Custom confirmation toast
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Deletion</div>
+        <div>Are you sure you want to delete "{categoryName}"?</div>
+        <div className="mt-2 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithDelete(categoryId, categoryName);
+            }}
+          >
+            Yes, Delete
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+      }
+    );
+  };
 
-    try {
-      await axios.delete(
-        `http://localhost:8000/api/categories/${categoryId}`,
-        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
-      );
-      
-      setSelectedCategories(prev => prev.filter(id => id !== categoryId));
-      fetchCategories();
-      alert('Category deleted successfully!');
-    } catch (error) {
-      console.error(error);
-      alert('Failed to delete category. Please try again.');
-    }
+  const proceedWithDelete = async (categoryId, categoryName) => {
+    const deletePromise = axios.delete(
+      `http://localhost:8000/api/categories/${categoryId}`,
+      { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
+    );
+
+    toast.promise(
+      deletePromise,
+      {
+        pending: {
+          render: 'Deleting category...',
+          position: "top-right",
+        },
+        success: {
+          render: `"${categoryName}" deleted successfully!`,
+          type: "success",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedCategories(prev => prev.filter(id => id !== categoryId));
+            fetchCategories();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete category. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
   };
 
   const handleBulkDelete = async () => {
     if (selectedCategories.length === 0) {
-      alert('Please select at least one category to delete.');
+      toast.warn('Please select at least one category to delete.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
       return;
     }
 
@@ -196,26 +252,84 @@ const Categories = () => {
       .map(c => c.name)
       .join(', ');
 
-    if (!window.confirm(`Are you sure you want to delete ${selectedCategories.length} selected category(s)?\n\nCategories: ${categoryNames}`)) {
-      return;
-    }
+    const categoryCount = selectedCategories.length;
+    
+    // Custom confirmation toast
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Bulk Deletion</div>
+        <div>Are you sure you want to delete {categoryCount} selected category(s)?</div>
+        <div className="mt-2 small text-muted">
+          Categories: {categoryNames.length > 100 ? categoryNames.substring(0, 100) + '...' : categoryNames}
+        </div>
+        <div className="mt-3 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithBulkDelete();
+            }}
+          >
+            Yes, Delete All
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+        style: { maxWidth: '500px' }
+      }
+    );
+  };
 
-    try {
-      const deletePromises = selectedCategories.map(categoryId =>
-        axios.delete(`http://localhost:8000/api/categories/${categoryId}`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
-        })
-      );
+  const proceedWithBulkDelete = async () => {
+    const deletePromises = selectedCategories.map(categoryId =>
+      axios.delete(`http://localhost:8000/api/categories/${categoryId}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+      })
+    );
 
-      await Promise.all(deletePromises);
-      setSelectedCategories([]);
-      setSelectAll(false);
-      fetchCategories();
-      alert(`Successfully deleted ${selectedCategories.length} category(s)!`);
-    } catch (error) {
-      console.error(error);
-      alert('Failed to delete some categories. Please try again.');
-    }
+    const bulkDeletePromise = Promise.all(deletePromises);
+
+    toast.promise(
+      bulkDeletePromise,
+      {
+        pending: {
+          render: `Deleting ${selectedCategories.length} category(s)...`,
+          position: "top-right",
+        },
+        success: {
+          render: `Successfully deleted ${selectedCategories.length} category(s)!`,
+          type: "success",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedCategories([]);
+            setSelectAll(false);
+            fetchCategories();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete some categories. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
   };
 
   const handleToggleFeatured = async (categoryId, currentStatus) => {
@@ -226,10 +340,16 @@ const Categories = () => {
         { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
       );
       fetchCategories();
-      alert(`Category ${!currentStatus ? 'added to' : 'removed from'} featured list!`);
+      toast.success(`Category ${!currentStatus ? 'added to' : 'removed from'} featured list!`, {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } catch (error) {
       console.error(error);
-      alert('Failed to update category status.');
+      toast.error('Failed to update category status.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     }
   };
 
@@ -241,10 +361,16 @@ const Categories = () => {
         { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
       );
       fetchCategories();
-      alert(`Category ${!currentStatus ? 'activated' : 'deactivated'}!`);
+      toast.success(`Category ${!currentStatus ? 'activated' : 'deactivated'}!`, {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } catch (error) {
       console.error(error);
-      alert('Failed to update category status.');
+      toast.error('Failed to update category status.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     }
   };
 
@@ -252,6 +378,19 @@ const Categories = () => {
 
   return (
     <div className="container-fluid px-3 categories-container">
+      {/* Toast Container */}
+      <ToastContainer
+        position="top-right"
+        autoClose={3000}
+        hideProgressBar={false}
+        newestOnTop
+        closeOnClick
+        rtl={false}
+        pauseOnFocusLoss
+        draggable
+        pauseOnHover
+        theme="light"
+      />
 
       {/* Breadcrumbs */}
       <nav aria-label="breadcrumb" className="mb-3">
@@ -468,26 +607,26 @@ const Categories = () => {
                       </span>
                     </td>
                     
-                    {/* Image */}
+                    {/* Image Column */}
                     <td className="img-col">
-                      <div className="category-img-wrapper">
+                      <div className="table-img-wrapper">
                         {category.image ? (
                           <img
                             src={`http://localhost:8000${category.image}`}
                             alt={category.name}
-                            className="category-img"
+                            className="table-img"
                             loading="lazy"
                             onError={(e) => {
                               e.target.style.display = 'none';
                               e.target.parentElement.innerHTML = `
-                                <div class="category-img-placeholder">
+                                <div class="table-img-placeholder">
                                   <FaImage size={16} />
                                 </div>
                               `;
                             }}
                           />
                         ) : (
-                          <div className="category-img-placeholder">
+                          <div className="table-img-placeholder">
                             <FaImage size={16} className="text-muted" />
                           </div>
                         )}

@@ -7,7 +7,6 @@ import {
   FaTrash,
   FaEdit,
   FaCheck,
-  FaTimes as FaTimesCircle,
   FaHome,
   FaAngleRight,
   FaChevronLeft,
@@ -15,9 +14,11 @@ import {
   FaPlus,
   FaToggleOn,
   FaToggleOff,
-  FaChartBar,
-  FaFilter
+  FaSortAmountDown,
+  FaSortAmountUp
 } from 'react-icons/fa';
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 
 const Taxes = () => {
   const [taxes, setTaxes] = useState([]);
@@ -32,7 +33,7 @@ const Taxes = () => {
   const [totalRecords, setTotalRecords] = useState(0);
 
   const [showInactive, setShowInactive] = useState(false);
-  const [sortBy, setSortBy] = useState('rate');
+  const [sortBy, setSortBy] = useState('name');
   const [sortOrder, setSortOrder] = useState('asc');
 
   useEffect(() => {
@@ -71,7 +72,10 @@ const Taxes = () => {
       }
     } catch (error) {
       console.error('Error fetching taxes:', error);
-      alert('Failed to fetch taxes. Please try again.');
+      toast.error('Failed to fetch taxes. Please try again.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } finally {
       setIsLoading(false);
     }
@@ -114,28 +118,82 @@ const Taxes = () => {
   };
 
   const handleDeleteTax = async (taxId, taxName) => {
-    if (!window.confirm(`Are you sure you want to delete "${taxName}"?`)) {
-      return;
-    }
+    // Custom confirmation toast
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Deletion</div>
+        <div>Are you sure you want to delete "{taxName}"?</div>
+        <div className="mt-2 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithDelete(taxId, taxName);
+            }}
+          >
+            Yes, Delete
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+      }
+    );
+  };
 
-    try {
-      await axios.delete(
-        `http://localhost:8000/api/taxes/${taxId}`,
-        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
-      );
-      
-      setSelectedTaxes(prev => prev.filter(id => id !== taxId));
-      fetchTaxes();
-      alert('Tax deleted successfully!');
-    } catch (error) {
-      console.error(error);
-      alert(error.response?.data?.message || 'Failed to delete tax.');
-    }
+  const proceedWithDelete = async (taxId, taxName) => {
+    const deletePromise = axios.delete(
+      `http://localhost:8000/api/taxes/${taxId}`,
+      { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
+    );
+
+    toast.promise(
+      deletePromise,
+      {
+        pending: {
+          render: 'Deleting tax...',
+          position: "top-right",
+        },
+        success: {
+          render: `"${taxName}" deleted successfully!`,
+          type: "success",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedTaxes(prev => prev.filter(id => id !== taxId));
+            fetchTaxes();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete tax. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
   };
 
   const handleBulkDelete = async () => {
     if (selectedTaxes.length === 0) {
-      alert('Please select at least one tax to delete.');
+      toast.warn('Please select at least one tax to delete.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
       return;
     }
 
@@ -144,46 +202,150 @@ const Taxes = () => {
       .map(t => t.name)
       .join(', ');
 
-    if (!window.confirm(`Delete ${selectedTaxes.length} selected tax(es)?\n\n${taxNames}`)) {
-      return;
-    }
-
-    try {
-      await axios.post(
-        'http://localhost:8000/api/taxes/bulk-delete',
-        { taxIds: selectedTaxes },
-        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
-      );
-      
-      setSelectedTaxes([]);
-      setSelectAll(false);
-      fetchTaxes();
-      alert(`Successfully deleted ${selectedTaxes.length} tax(es)!`);
-    } catch (error) {
-      console.error(error);
-      alert(error.response?.data?.message || 'Failed to delete taxes.');
-    }
+    const taxCount = selectedTaxes.length;
+    
+    // Custom confirmation toast
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Bulk Deletion</div>
+        <div>Are you sure you want to delete {taxCount} selected tax(es)?</div>
+        <div className="mt-2 small text-muted">
+          Taxes: {taxNames.length > 100 ? taxNames.substring(0, 100) + '...' : taxNames}
+        </div>
+        <div className="mt-3 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithBulkDelete();
+            }}
+          >
+            Yes, Delete All
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+        style: { maxWidth: '500px' }
+      }
+    );
   };
 
-  const handleToggleActive = async (taxId, currentStatus) => {
-    try {
-      await axios.put(
-        `http://localhost:8000/api/taxes/${taxId}`,
-        { isActive: !currentStatus },
-        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
-      );
-      fetchTaxes();
-      alert(`Tax ${!currentStatus ? 'activated' : 'deactivated'}!`);
-    } catch (error) {
-      console.error(error);
-      alert('Failed to update tax status.');
+  const proceedWithBulkDelete = async () => {
+    const bulkDeletePromise = axios.post(
+      'http://localhost:8000/api/taxes/bulk-delete',
+      { taxIds: selectedTaxes },
+      { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
+    );
+
+    toast.promise(
+      bulkDeletePromise,
+      {
+        pending: {
+          render: `Deleting ${selectedTaxes.length} tax(es)...`,
+          position: "top-right",
+        },
+        success: {
+          render: `Successfully deleted ${selectedTaxes.length} tax(es)!`,
+          type: "success",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedTaxes([]);
+            setSelectAll(false);
+            fetchTaxes();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete taxes. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
+  };
+
+  const handleToggleActive = async (taxId, currentStatus, taxName) => {
+    const newStatus = !currentStatus;
+    
+    const togglePromise = axios.put(
+      `http://localhost:8000/api/taxes/${taxId}`,
+      { isActive: newStatus },
+      { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
+    );
+
+    toast.promise(
+      togglePromise,
+      {
+        pending: {
+          render: `${newStatus ? 'Activating' : 'Deactivating'} tax...`,
+          position: "top-right",
+        },
+        success: {
+          render: `"${taxName}" ${newStatus ? 'activated' : 'deactivated'} successfully!`,
+          type: "success",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            fetchTaxes();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to update tax status. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
+  };
+
+  const handleSortToggle = (field) => {
+    if (sortBy === field) {
+      setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
     }
+    setPage(1);
   };
 
   const selectedCount = selectedTaxes.length;
 
   return (
     <div className="container-fluid px-3 taxes-container">
+      {/* Toast Container */}
+      <ToastContainer
+        position="top-right"
+        autoClose={3000}
+        hideProgressBar={false}
+        newestOnTop
+        closeOnClick
+        rtl={false}
+        pauseOnFocusLoss
+        draggable
+        pauseOnHover
+        theme="light"
+      />
 
       {/* Breadcrumbs */}
       <nav aria-label="breadcrumb" className="mb-3">
@@ -250,32 +412,29 @@ const Taxes = () => {
 
             {/* Sort Options */}
             <div className="d-flex align-items-center gap-2">
-              <select
-                className="form-select form-select-sm"
-                value={sortBy}
-                onChange={(e) => {
-                  setSortBy(e.target.value);
-                  setPage(1);
-                }}
-                style={{ width: '120px' }}
+              <button
+                className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2"
+                onClick={() => handleSortToggle('name')}
+                title="Sort by name"
               >
-                <option value="name">Sort by Name</option>
-                <option value="rate">Sort by Rate</option>
-                <option value="createdAt">Sort by Date</option>
-              </select>
+                <FaSortAmountDown size={12} />
+                Name
+                {sortBy === 'name' && (
+                  <span className="small ms-1">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                )}
+              </button>
               
-              <select
-                className="form-select form-select-sm"
-                value={sortOrder}
-                onChange={(e) => {
-                  setSortOrder(e.target.value);
-                  setPage(1);
-                }}
-                style={{ width: '100px' }}
+              <button
+                className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2"
+                onClick={() => handleSortToggle('rate')}
+                title="Sort by rate"
               >
-                <option value="asc">Ascending</option>
-                <option value="desc">Descending</option>
-              </select>
+                <FaSortAmountDown size={12} />
+                Rate
+                {sortBy === 'rate' && (
+                  <span className="small ms-1">{sortOrder === 'asc' ? '↑' : '↓'}</span>
+                )}
+              </button>
             </div>
 
             {/* Search */}
@@ -283,11 +442,21 @@ const Taxes = () => {
               <input
                 type="text"
                 className="form-control"
-                placeholder="Search taxes by name or rate..."
+                placeholder="Search taxes..."
                 value={search}
                 onChange={handleSearchChange}
                 style={{ height: '40px' }}
               />
+              {search && (
+                <button
+                  className="btn btn-outline-secondary"
+                  onClick={handleClearSearch}
+                  style={{ height: '40px' }}
+                  title="Clear search"
+                >
+                  <FaTimes />
+                </button>
+              )}
               <span 
                 className="input-group-text" 
                 style={{ height: '40px', display: 'flex', alignItems: 'center' }}
@@ -319,7 +488,7 @@ const Taxes = () => {
                 </div>
               </th>
               <th style={{ width: '50px' }}>#</th>
-              <th style={{ minWidth: '150px' }}>Tax Name</th>
+              <th style={{ width: '100px' }}>Tax Name</th>
               <th style={{ width: '100px' }}>Rate</th>
               <th style={{ width: '90px' }}>CGST</th>
               <th style={{ width: '90px' }}>SGST</th>
@@ -371,7 +540,9 @@ const Taxes = () => {
                     <td>
                       <div className="d-flex flex-column">
                         <strong>{tax.name}</strong>
-                        {/* <small className="text-muted">ID: {tax._id.substring(0, 8)}...</small> */}
+                        {tax.description && (
+                          <small className="text-muted">{tax.description}</small>
+                        )}
                       </div>
                     </td>
                     
@@ -383,19 +554,19 @@ const Taxes = () => {
                     
                     <td>
                       <span className="badge bg-info">
-                        {tax.cgst}%
+                        {tax.cgst || 0}%
                       </span>
                     </td>
                     
                     <td>
                       <span className="badge bg-info">
-                        {tax.sgst}%
+                        {tax.sgst || 0}%
                       </span>
                     </td>
                     
                     <td>
                       <span className="badge bg-warning">
-                        {tax.igst}%
+                        {tax.igst || 0}%
                       </span>
                     </td>
                     
@@ -407,18 +578,18 @@ const Taxes = () => {
                     
                     <td>
                       <button
-                        className={`btn btn-sm ${tax.isActive ? 'btn-success' : 'btn-danger'}`}
-                        onClick={() => handleToggleActive(tax._id, tax.isActive)}
+                        className={`btn btn-sm ${tax.isActive ? 'btn-success' : 'btn-danger'} d-flex align-items-center gap-1`}
+                        onClick={() => handleToggleActive(tax._id, tax.isActive, tax.name)}
                         title={tax.isActive ? 'Click to deactivate' : 'Click to activate'}
                       >
                         {tax.isActive ? (
                           <>
-                            <FaToggleOn className="me-1" />
+                            <FaToggleOn size={16} />
                             Active
                           </>
                         ) : (
                           <>
-                            <FaToggleOff className="me-1" />
+                            <FaToggleOff size={16} />
                             Inactive
                           </>
                         )}
@@ -595,7 +766,6 @@ const Taxes = () => {
           </div>
         </div>
       )}
-
     </div>
   );
 };

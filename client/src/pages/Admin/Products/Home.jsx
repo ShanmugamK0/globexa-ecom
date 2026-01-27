@@ -14,6 +14,8 @@ import {
   FaImage,
   FaChevronRight as FaArrowRight
 } from 'react-icons/fa';
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 import '../../../components/css/Home.css';
 
 const Home = () => {
@@ -62,6 +64,10 @@ const Home = () => {
       }
     } catch (error) {
       console.error(error);
+      toast.error('Failed to load products!', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } finally {
       setIsLoading(false);
     }
@@ -122,28 +128,82 @@ const Home = () => {
   };
 
   const handleDeleteProduct = async (productId, productName) => {
-    if (!window.confirm(`Are you sure you want to delete "${productName}"? This action cannot be undone.`)) {
-      return;
-    }
+    // Use toast with promise for confirmation
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Deletion</div>
+        <div>Are you sure you want to delete "{productName}"?</div>
+        <div className="mt-2 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithDelete(productId, productName);
+            }}
+          >
+            Yes, Delete
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+      }
+    );
+  };
 
-    try {
-      await axios.delete(
-        `http://localhost:8000/api/products/${productId}`,
-        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
-      );
-      
-      setSelectedProducts(prev => prev.filter(id => id !== productId));
-      fetchData();
-      alert('Product deleted successfully!');
-    } catch (error) {
-      console.error(error);
-      alert('Failed to delete product. Please try again.');
-    }
+  const proceedWithDelete = async (productId, productName) => {
+    const deletePromise = axios.delete(
+      `http://localhost:8000/api/products/${productId}`,
+      { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
+    );
+
+    toast.promise(
+      deletePromise,
+      {
+        pending: {
+          render: 'Deleting product...',
+          position: "top-right",
+        },
+        success: {
+          render: `"${productName}" deleted successfully!`,
+          type: "success", // Explicitly set type to success
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedProducts(prev => prev.filter(id => id !== productId));
+            fetchData();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete product. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error", // Explicitly set type to error
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
   };
 
   const handleBulkDelete = async () => {
     if (selectedProducts.length === 0) {
-      alert('Please select at least one product to delete.');
+      toast.warn('Please select at least one product to delete.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
       return;
     }
 
@@ -152,32 +212,108 @@ const Home = () => {
       .map(p => p.title)
       .join(', ');
 
-    if (!window.confirm(`Are you sure you want to delete ${selectedProducts.length} selected product(s)?\n\nProducts: ${productNames}`)) {
-      return;
-    }
+    const productCount = selectedProducts.length;
+    
+    // Custom confirmation toast
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Bulk Deletion</div>
+        <div>Are you sure you want to delete {productCount} selected product(s)?</div>
+        <div className="mt-2 small text-muted">
+          Products: {productNames.length > 100 ? productNames.substring(0, 100) + '...' : productNames}
+        </div>
+        <div className="mt-3 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithBulkDelete();
+            }}
+          >
+            Yes, Delete All
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+        style: { maxWidth: '500px' }
+      }
+    );
+  };
 
-    try {
-      const deletePromises = selectedProducts.map(productId =>
-        axios.delete(`http://localhost:8000/api/products/${productId}`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
-        })
-      );
+  const proceedWithBulkDelete = async () => {
+    const deletePromises = selectedProducts.map(productId =>
+      axios.delete(`http://localhost:8000/api/products/${productId}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+      })
+    );
 
-      await Promise.all(deletePromises);
-      setSelectedProducts([]);
-      setSelectAll(false);
-      fetchData();
-      alert(`Successfully deleted ${selectedProducts.length} product(s)!`);
-    } catch (error) {
-      console.error(error);
-      alert('Failed to delete some products. Please try again.');
-    }
+    const bulkDeletePromise = Promise.all(deletePromises);
+
+    toast.promise(
+      bulkDeletePromise,
+      {
+        pending: {
+          render: `Deleting ${selectedProducts.length} product(s)...`,
+          position: "top-right",
+        },
+        success: {
+          render: `Successfully deleted ${selectedProducts.length} product(s)!`,
+          type: "success", // Explicitly set type to success
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedProducts([]);
+            setSelectAll(false);
+            fetchData();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete some products. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error", // Explicitly set type to error
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
   };
 
   const selectedCount = selectedProducts.length;
 
   return (
     <div className="container-fluid px-3 home-container">
+      {/* Toast Container */}
+      <ToastContainer
+        position="top-right"
+        autoClose={3000}
+        hideProgressBar={false}
+        newestOnTop={false}
+        closeOnClick
+        rtl={false}
+        pauseOnFocusLoss
+        draggable
+        pauseOnHover
+        theme="light"
+        toastStyle={{
+          borderRadius: '8px',
+          fontSize: '14px',
+          fontFamily: 'inherit'
+        }}
+      />
 
       {/* Breadcrumbs */}
       <nav aria-label="breadcrumb" className="mb-3">

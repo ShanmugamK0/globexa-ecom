@@ -6,13 +6,32 @@ import { Discount } from '../models/discountModel.js';
 ========================= */
 export const createDiscount = async (req, res) => {
   try {
-    const { name, type, value, startDate, endDate } = req.body;
+    const { 
+      name, 
+      code, 
+      type, 
+      value, 
+      startDate, 
+      endDate, 
+      minPurchase,
+      usageLimit,
+      isOneTimeUse 
+    } = req.body;
 
     // Validation
-    if (!name || !type || value === undefined) {
+    if (!name || !code || !type || value === undefined) {
       return res.status(400).json({
         success: false,
-        message: 'Name, type, and value are required'
+        message: 'Name, code, type, and value are required'
+      });
+    }
+
+    // Validate code format (alphanumeric, 4-20 characters)
+    const codeRegex = /^[A-Z0-9]{4,20}$/;
+    if (!codeRegex.test(code.toUpperCase())) {
+      return res.status(400).json({
+        success: false,
+        message: 'Code must be 4-20 alphanumeric characters (letters and numbers only)'
       });
     }
 
@@ -37,6 +56,22 @@ export const createDiscount = async (req, res) => {
       });
     }
 
+    // Validate minimum purchase
+    if (minPurchase !== undefined && minPurchase < 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Minimum purchase cannot be negative'
+      });
+    }
+
+    // Validate usage limit
+    if (usageLimit !== undefined && usageLimit !== null && usageLimit < 1) {
+      return res.status(400).json({
+        success: false,
+        message: 'Usage limit must be at least 1 or null for unlimited'
+      });
+    }
+
     // Validate date range
     if (startDate && endDate) {
       const start = new Date(startDate);
@@ -57,12 +92,24 @@ export const createDiscount = async (req, res) => {
       }
     }
 
-    // Check if discount with same name already exists
-    const existingDiscount = await Discount.findOne({
+    // Check if discount with same code already exists
+    const existingDiscountByCode = await Discount.findOne({
+      code: code.toUpperCase()
+    });
+
+    if (existingDiscountByCode) {
+      return res.status(400).json({
+        success: false,
+        message: 'Discount code already exists'
+      });
+    }
+
+    // Check if discount with same name already exists (case-insensitive)
+    const existingDiscountByName = await Discount.findOne({
       name: { $regex: new RegExp(`^${name}$`, 'i') }
     });
 
-    if (existingDiscount) {
+    if (existingDiscountByName) {
       return res.status(400).json({
         success: false,
         message: 'Discount with this name already exists'
@@ -72,20 +119,40 @@ export const createDiscount = async (req, res) => {
     // Create discount
     const discount = await Discount.create({
       name,
+      code: code.toUpperCase(),
       type,
       value: parseFloat(value),
+      minPurchase: minPurchase ? parseFloat(minPurchase) : 0,
+      usageLimit: usageLimit || null,
       startDate: startDate ? new Date(startDate) : null,
       endDate: endDate ? new Date(endDate) : null,
-      isActive: true
+      isOneTimeUse: isOneTimeUse || false,
+      isActive: true,
+      usedCount: 0,
+      usedBy: []
     });
+
+    // Add virtual fields
+    const discountWithVirtuals = discount.toObject();
+    discountWithVirtuals.status = discount.status;
+    discountWithVirtuals.isValid = discount.isValid;
 
     res.status(201).json({
       success: true,
       message: 'Discount created successfully',
-      data: discount
+      data: discountWithVirtuals
     });
   } catch (error) {
     console.error('Create Discount Error:', error);
+    
+    // Handle duplicate key error for code
+    if (error.code === 11000 && error.keyPattern?.code) {
+      return res.status(400).json({
+        success: false,
+        message: 'Discount code already exists'
+      });
+    }
+    
     res.status(500).json({
       success: false,
       message: 'Failed to create discount'
@@ -271,7 +338,19 @@ export const getDiscountById = async (req, res) => {
 export const updateDiscount = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, type, value, startDate, endDate, isActive } = req.body;
+    const { 
+      name, 
+      code, 
+      type, 
+      value, 
+      startDate, 
+      endDate, 
+      isActive,
+      minPurchase,
+      usageLimit,
+      isOneTimeUse,
+      usedCount // Allow admin to reset or adjust used count
+    } = req.body;
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
@@ -313,6 +392,76 @@ export const updateDiscount = async (req, res) => {
       }
     }
 
+    // Validate minimum purchase
+    if (minPurchase !== undefined && minPurchase < 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Minimum purchase cannot be negative'
+      });
+    }
+
+    // Validate usage limit
+    if (usageLimit !== undefined) {
+      if (usageLimit !== null && usageLimit < 1) {
+        return res.status(400).json({
+          success: false,
+          message: 'Usage limit must be at least 1 or null for unlimited'
+        });
+      }
+      
+      // Check if new usage limit is less than current used count
+      if (usageLimit !== null && usageLimit < discount.usedCount) {
+        return res.status(400).json({
+          success: false,
+          message: `Cannot set usage limit to ${usageLimit} as ${discount.usedCount} usages already recorded`
+        });
+      }
+    }
+
+    // Validate used count
+    if (usedCount !== undefined) {
+      if (usedCount < 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Used count cannot be negative'
+        });
+      }
+      
+      // Check if used count exceeds usage limit
+      if (discount.usageLimit && usedCount > discount.usageLimit) {
+        return res.status(400).json({
+          success: false,
+          message: `Used count cannot exceed usage limit of ${discount.usageLimit}`
+        });
+      }
+    }
+
+    // Validate code if provided
+    if (code) {
+      const codeRegex = /^[A-Z0-9]{4,20}$/;
+      if (!codeRegex.test(code.toUpperCase())) {
+        return res.status(400).json({
+          success: false,
+          message: 'Code must be 4-20 alphanumeric characters (letters and numbers only)'
+        });
+      }
+
+      // Check if new code already exists (excluding current discount)
+      if (code.toUpperCase() !== discount.code) {
+        const existingDiscount = await Discount.findOne({
+          code: code.toUpperCase(),
+          _id: { $ne: id }
+        });
+        
+        if (existingDiscount) {
+          return res.status(400).json({
+            success: false,
+            message: 'Discount code already exists'
+          });
+        }
+      }
+    }
+
     // Validate date range if provided
     if ((startDate !== undefined || endDate !== undefined)) {
       const newStartDate = startDate !== undefined ? new Date(startDate) : discount.startDate;
@@ -348,19 +497,25 @@ export const updateDiscount = async (req, res) => {
       }
     }
 
-    // Update discount
+    // Update discount fields
     if (name) discount.name = name;
+    if (code) discount.code = code.toUpperCase();
     if (type) discount.type = type;
     if (value !== undefined) discount.value = parseFloat(value);
     if (startDate !== undefined) discount.startDate = startDate ? new Date(startDate) : null;
     if (endDate !== undefined) discount.endDate = endDate ? new Date(endDate) : null;
     if (isActive !== undefined) discount.isActive = isActive;
+    if (minPurchase !== undefined) discount.minPurchase = parseFloat(minPurchase);
+    if (usageLimit !== undefined) discount.usageLimit = usageLimit;
+    if (usedCount !== undefined) discount.usedCount = usedCount;
+    if (isOneTimeUse !== undefined) discount.isOneTimeUse = isOneTimeUse;
 
     await discount.save();
 
-    // Add status field
+    // Add virtual fields
     const updatedDiscount = discount.toObject();
-    updatedDiscount.status = getDiscountStatus(updatedDiscount);
+    updatedDiscount.status = discount.status;
+    updatedDiscount.isValid = discount.isValid;
 
     res.json({
       success: true,
@@ -369,6 +524,15 @@ export const updateDiscount = async (req, res) => {
     });
   } catch (error) {
     console.error('Update Discount Error:', error);
+    
+    // Handle duplicate key error for code
+    if (error.code === 11000 && error.keyPattern?.code) {
+      return res.status(400).json({
+        success: false,
+        message: 'Discount code already exists'
+      });
+    }
+    
     res.status(500).json({
       success: false,
       message: 'Failed to update discount'
@@ -410,21 +574,10 @@ export const deleteDiscount = async (req, res) => {
       });
     }
 
-    if (method === 'hard') {
-      await Discount.findByIdAndDelete(id);
-      return res.json({
-        success: true,
-        message: 'Discount permanently deleted'
-      });
-    }
-
-    // Soft delete (deactivate)
-    discount.isActive = false;
-    await discount.save();
-
-    res.json({
+    await Discount.findByIdAndDelete(id);
+    return res.json({
       success: true,
-      message: 'Discount deactivated successfully'
+      message: 'Discount permanently deleted'
     });
   } catch (error) {
     console.error('Delete Discount Error:', error);
@@ -540,25 +693,14 @@ export const bulkDeleteDiscounts = async (req, res) => {
       });
     }
 
-    let result;
-    if (method === 'hard') {
-      result = await Discount.deleteMany({ _id: { $in: discountIds } });
-    } else {
-      result = await Discount.updateMany(
-        { _id: { $in: discountIds } },
-        { $set: { isActive: false } }
-      );
-    }
-
+    const deleteResult = await Discount.deleteMany({
+      _id: { $in: discountIds }
+    });
     res.json({
       success: true,
-      message: method === 'hard' 
-        ? `Successfully deleted ${result.deletedCount} discount(s)`
-        : `Successfully deactivated ${result.modifiedCount} discount(s)`,
-      data: {
-        affectedCount: result.deletedCount || result.modifiedCount
-      }
+      message: `Successfully deleted ${deleteResult.deletedCount} discounts`
     });
+    
   } catch (error) {
     console.error('Bulk Delete Discounts Error:', error);
     res.status(500).json({
@@ -621,18 +763,170 @@ export const validateDiscount = async (req, res) => {
 /* =========================
    HELPER FUNCTION: Get Discount Status
 ========================= */
-const getDiscountStatus = (discount) => {
-  if (!discount.isActive) return 'inactive';
-
+export const getDiscountStatus = (discount) => {
   const now = new Date();
   
-  if (discount.startDate && discount.startDate > now) {
-    return 'upcoming';
-  }
-  
-  if (discount.endDate && discount.endDate < now) {
-    return 'expired';
-  }
-  
+  if (!discount.isActive) return 'inactive';
+  if (discount.startDate && now < new Date(discount.startDate)) return 'upcoming';
+  if (discount.endDate && now > new Date(discount.endDate)) return 'expired';
+  if (discount.usageLimit && discount.usedCount >= discount.usageLimit) return 'limit_reached';
   return 'active';
+};
+
+/* =========================
+   APPLY DISCOUNT (Validate and record usage)
+========================= */
+export const applyDiscount = async (req, res) => {
+  try {
+    const { code, userId, orderAmount } = req.body;
+
+    if (!code || !userId || orderAmount === undefined) {
+      return res.status(400).json({
+        success: false,
+        message: 'Code, user ID, and order amount are required'
+      });
+    }
+
+    const discount = await Discount.findOne({ 
+      code: code.toUpperCase() 
+    });
+
+    if (!discount) {
+      return res.status(404).json({
+        success: false,
+        message: 'Invalid discount code'
+      });
+    }
+
+    // Check if discount is valid
+    const now = new Date();
+    
+    if (!discount.isActive) {
+      return res.status(400).json({
+        success: false,
+        message: 'Discount is not active'
+      });
+    }
+
+    if (discount.startDate && now < discount.startDate) {
+      return res.status(400).json({
+        success: false,
+        message: 'Discount has not started yet'
+      });
+    }
+
+    if (discount.endDate && now > discount.endDate) {
+      return res.status(400).json({
+        success: false,
+        message: 'Discount has expired'
+      });
+    }
+
+    // Check minimum purchase amount
+    if (discount.minPurchase > 0 && orderAmount < discount.minPurchase) {
+      return res.status(400).json({
+        success: false,
+        message: `Minimum purchase amount of ₹${discount.minPurchase} required`
+      });
+    }
+
+    // Check usage limit
+    if (discount.usageLimit && discount.usedCount >= discount.usageLimit) {
+      return res.status(400).json({
+        success: false,
+        message: 'Discount usage limit reached'
+      });
+    }
+
+    // Check if user has already used this discount (for one-time use)
+    if (discount.isOneTimeUse && discount.usedBy.includes(userId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'You have already used this discount'
+      });
+    }
+
+    // Calculate discount amount
+    let discountAmount = 0;
+    if (discount.type === 'percentage') {
+      discountAmount = (orderAmount * discount.value) / 100;
+    } else {
+      discountAmount = Math.min(discount.value, orderAmount); // Can't discount more than order total
+    }
+
+    const finalAmount = orderAmount - discountAmount;
+
+    // Return discount details without applying yet
+    res.json({
+      success: true,
+      message: 'Discount applied successfully',
+      data: {
+        discountId: discount._id,
+        discountName: discount.name,
+        discountCode: discount.code,
+        discountType: discount.type,
+        discountValue: discount.value,
+        originalAmount: orderAmount,
+        discountAmount,
+        finalAmount,
+        minPurchase: discount.minPurchase,
+        isOneTimeUse: discount.isOneTimeUse
+      }
+    });
+  } catch (error) {
+    console.error('Apply Discount Error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to apply discount'
+    });
+  }
+};
+
+/* =========================
+   RECORD DISCOUNT USAGE (After successful payment)
+========================= */
+export const recordDiscountUsage = async (req, res) => {
+  try {
+    const { discountId, userId } = req.body;
+
+    if (!discountId || !userId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Discount ID and user ID are required'
+      });
+    }
+
+    const discount = await Discount.findById(discountId);
+    if (!discount) {
+      return res.status(404).json({
+        success: false,
+        message: 'Discount not found'
+      });
+    }
+
+    // Increment usage count
+    discount.usedCount += 1;
+    
+    // Add user to usedBy array if not already there
+    if (!discount.usedBy.includes(userId)) {
+      discount.usedBy.push(userId);
+    }
+
+    await discount.save();
+
+    res.json({
+      success: true,
+      message: 'Discount usage recorded',
+      data: {
+        usedCount: discount.usedCount,
+        remainingUses: discount.usageLimit ? discount.usageLimit - discount.usedCount : null
+      }
+    });
+  } catch (error) {
+    console.error('Record Discount Usage Error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to record discount usage'
+    });
+  }
 };

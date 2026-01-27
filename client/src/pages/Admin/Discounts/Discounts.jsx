@@ -9,18 +9,22 @@ import {
   FaCheck,
   FaHome,
   FaAngleRight,
+  FaImage,
   FaChevronLeft,
   FaChevronRight,
   FaPlus,
-  FaToggleOn,
-  FaToggleOff,
-  FaFilter,
-  FaCalendarAlt,
+  FaStar,
+  FaGlobe,
+  FaFlag,
   FaPercentage,
   FaRupeeSign,
+  FaCalendarAlt,
   FaClock,
-  FaExclamationTriangle
+  FaToggleOn,
+  FaToggleOff
 } from 'react-icons/fa';
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 
 const Discounts = () => {
   const [discounts, setDiscounts] = useState([]);
@@ -34,18 +38,13 @@ const Discounts = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
 
-  const [filters, setFilters] = useState({
-    type: 'all',
-    status: 'all',
-    isActive: undefined
-  });
-
+  const [showInactive, setShowInactive] = useState(false);
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState('desc');
 
   useEffect(() => {
     fetchDiscounts();
-  }, [page, limit, search, filters, sortBy, sortOrder]);
+  }, [page, limit, search, showInactive, sortBy, sortOrder]);
 
   useEffect(() => {
     setSelectedDiscounts([]);
@@ -59,17 +58,10 @@ const Discounts = () => {
         page,
         limit,
         search,
-        type: filters.type !== 'all' ? filters.type : undefined,
-        status: filters.status !== 'all' ? filters.status : undefined,
-        isActive: filters.isActive,
+        isActive: showInactive ? undefined : true,
         sortBy,
         sortOrder
       };
-
-      // Remove undefined params
-      Object.keys(params).forEach(key => 
-        params[key] === undefined && delete params[key]
-      );
 
       const res = await axios.get('http://localhost:8000/api/discounts', {
         params,
@@ -86,7 +78,10 @@ const Discounts = () => {
       }
     } catch (error) {
       console.error('Error fetching discounts:', error);
-      alert('Failed to fetch discounts. Please try again.');
+      toast.error('Failed to fetch discounts. Please try again.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } finally {
       setIsLoading(false);
     }
@@ -95,39 +90,24 @@ const Discounts = () => {
   const formatDate = (dateString) => {
     if (!dateString) return '-';
     const d = new Date(dateString);
-    return d.toLocaleDateString('en-IN', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric'
-    });
+    return d.toLocaleDateString();
   };
 
   const formatDateTime = (dateString) => {
     if (!dateString) return '-';
     const d = new Date(dateString);
-    return d.toLocaleString('en-IN', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
+    return d.toLocaleString();
   };
 
-  const getStatusBadge = (status) => {
-    const statusConfig = {
-      active: { class: 'bg-success', text: 'Active' },
-      expired: { class: 'bg-danger', text: 'Expired' },
-      upcoming: { class: 'bg-warning', text: 'Upcoming' },
-      inactive: { class: 'bg-secondary', text: 'Inactive' }
-    };
-    
-    const config = statusConfig[status] || { class: 'bg-secondary', text: 'Unknown' };
-    return <span className={`badge ${config.class}`}>{config.text}</span>;
-  };
+  const getStatus = (discount) => {
+    const now = new Date();
+    const startDate = discount.startDate ? new Date(discount.startDate) : null;
+    const endDate = discount.endDate ? new Date(discount.endDate) : null;
 
-  const getTypeIcon = (type) => {
-    return type === 'percentage' ? <FaPercentage size={12} /> : <FaRupeeSign size={12} />;
+    if (!discount.isActive) return 'inactive';
+    if (startDate && now < startDate) return 'upcoming';
+    if (endDate && now > endDate) return 'expired';
+    return 'active';
   };
 
   const handleSearchChange = (e) => {
@@ -161,28 +141,81 @@ const Discounts = () => {
   };
 
   const handleDeleteDiscount = async (discountId, discountName) => {
-    if (!window.confirm(`Are you sure you want to delete "${discountName}"?`)) {
-      return;
-    }
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Deletion</div>
+        <div>Are you sure you want to delete "{discountName}"?</div>
+        <div className="mt-2 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithDelete(discountId, discountName);
+            }}
+          >
+            Yes, Delete
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+      }
+    );
+  };
 
-    try {
-      await axios.delete(
-        `http://localhost:8000/api/discounts/${discountId}`,
-        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
-      );
-      
-      setSelectedDiscounts(prev => prev.filter(id => id !== discountId));
-      fetchDiscounts();
-      alert('Discount deleted successfully!');
-    } catch (error) {
-      console.error(error);
-      alert(error.response?.data?.message || 'Failed to delete discount.');
-    }
+  const proceedWithDelete = async (discountId, discountName) => {
+    const deletePromise = axios.delete(
+      `http://localhost:8000/api/discounts/${discountId}`,
+      { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
+    );
+
+    toast.promise(
+      deletePromise,
+      {
+        pending: {
+          render: 'Deleting discount...',
+          position: "top-right",
+        },
+        success: {
+          render: `"${discountName}" deleted successfully!`,
+          type: "success",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedDiscounts(prev => prev.filter(id => id !== discountId));
+            fetchDiscounts();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete discount. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
   };
 
   const handleBulkDelete = async () => {
     if (selectedDiscounts.length === 0) {
-      alert('Please select at least one discount to delete.');
+      toast.warn('Please select at least one discount to delete.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
       return;
     }
 
@@ -191,25 +224,83 @@ const Discounts = () => {
       .map(d => d.name)
       .join(', ');
 
-    if (!window.confirm(`Delete ${selectedDiscounts.length} selected discount(s)?\n\n${discountNames}`)) {
-      return;
-    }
+    const discountCount = selectedDiscounts.length;
+    
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Bulk Deletion</div>
+        <div>Are you sure you want to delete {discountCount} selected discount(s)?</div>
+        <div className="mt-2 small text-muted">
+          Discounts: {discountNames.length > 100 ? discountNames.substring(0, 100) + '...' : discountNames}
+        </div>
+        <div className="mt-3 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              proceedWithBulkDelete();
+            }}
+          >
+            Yes, Delete All
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Cancel
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+        style: { maxWidth: '500px' }
+      }
+    );
+  };
 
-    try {
-      await axios.post(
-        'http://localhost:8000/api/discounts/bulk-delete',
-        { discountIds: selectedDiscounts },
-        { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
-      );
-      
-      setSelectedDiscounts([]);
-      setSelectAll(false);
-      fetchDiscounts();
-      alert(`Successfully deleted ${selectedDiscounts.length} discount(s)!`);
-    } catch (error) {
-      console.error(error);
-      alert(error.response?.data?.message || 'Failed to delete discounts.');
-    }
+  const proceedWithBulkDelete = async () => {
+    const deletePromises = selectedDiscounts.map(discountId =>
+      axios.delete(`http://localhost:8000/api/discounts/${discountId}`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+      })
+    );
+
+    const bulkDeletePromise = Promise.all(deletePromises);
+
+    toast.promise(
+      bulkDeletePromise,
+      {
+        pending: {
+          render: `Deleting ${selectedDiscounts.length} discount(s)...`,
+          position: "top-right",
+        },
+        success: {
+          render: `Successfully deleted ${selectedDiscounts.length} discount(s)!`,
+          type: "success",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '✅',
+          onClose: () => {
+            setSelectedDiscounts([]);
+            setSelectAll(false);
+            fetchDiscounts();
+          }
+        },
+        error: {
+          render({ data }) {
+            return `Failed to delete some discounts. ${data?.response?.data?.message || 'Please try again.'}`;
+          },
+          type: "error",
+          position: "top-right",
+          autoClose: 3000,
+          icon: '❌'
+        }
+      }
+    );
   };
 
   const handleToggleActive = async (discountId, currentStatus) => {
@@ -220,10 +311,16 @@ const Discounts = () => {
         { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
       );
       fetchDiscounts();
-      alert(`Discount ${!currentStatus ? 'activated' : 'deactivated'}!`);
+      toast.success(`Discount ${!currentStatus ? 'activated' : 'deactivated'}!`, {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } catch (error) {
       console.error(error);
-      alert('Failed to update discount status.');
+      toast.error('Failed to update discount status.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     }
   };
 
@@ -231,8 +328,19 @@ const Discounts = () => {
 
   return (
     <div className="container-fluid px-3 discounts-container">
+      <ToastContainer
+        position="top-right"
+        autoClose={3000}
+        hideProgressBar={false}
+        newestOnTop
+        closeOnClick
+        rtl={false}
+        pauseOnFocusLoss
+        draggable
+        pauseOnHover
+        theme="light"
+      />
 
-      {/* Breadcrumbs */}
       <nav aria-label="breadcrumb" className="mb-3">
         <ol className="breadcrumb mb-0 p-3 bg-white rounded">
           <li className="breadcrumb-item">
@@ -243,12 +351,11 @@ const Discounts = () => {
           </li>
           <li className="breadcrumb-item active d-flex align-items-center gap-2" aria-current="page">
             <FaAngleRight size={14} className="text-muted" />
-            <span>Discount Management</span>
+            <span>Discounts</span>
           </li>
         </ol>
       </nav>
 
-      {/* Toolbar with Filters */}
       <div className="toolbar-container mb-3">
         <div className="d-flex justify-content-between align-items-center p-3 bg-white rounded">
           <div className="d-flex align-items-center gap-3">
@@ -279,79 +386,47 @@ const Discounts = () => {
           </div>
           
           <div className="d-flex align-items-center gap-3">
-            {/* Filters */}
-            <div className="d-flex align-items-center gap-2">
-              <select
-                className="form-select form-select-sm"
-                value={filters.type}
-                onChange={(e) => setFilters(prev => ({ ...prev, type: e.target.value }))}
-                style={{ width: '120px' }}
-              >
-                <option value="all">All Types</option>
-                <option value="percentage">Percentage</option>
-                <option value="fixed">Fixed Amount</option>
-              </select>
-              
-              <select
-                className="form-select form-select-sm"
-                value={filters.status}
-                onChange={(e) => setFilters(prev => ({ ...prev, status: e.target.value }))}
-                style={{ width: '120px' }}
-              >
-                <option value="all">All Status</option>
-                <option value="active">Active</option>
-                <option value="expired">Expired</option>
-                <option value="upcoming">Upcoming</option>
-                <option value="inactive">Inactive</option>
-              </select>
-              
-              <select
-                className="form-select form-select-sm"
-                value={filters.isActive}
-                onChange={(e) => setFilters(prev => ({ 
-                  ...prev, 
-                  isActive: e.target.value === 'all' ? undefined : e.target.value === 'true' 
-                }))}
-                style={{ width: '100px' }}
-              >
-                <option value="all">All</option>
-                <option value="true">Active</option>
-                <option value="false">Inactive</option>
-              </select>
+            <div className="form-check form-switch">
+              <input
+                className="form-check-input"
+                type="checkbox"
+                id="showInactive"
+                checked={showInactive}
+                onChange={() => setShowInactive(!showInactive)}
+              />
+              <label className="form-check-label" htmlFor="showInactive">
+                Show Inactive
+              </label>
             </div>
 
-            {/* Sort Options */}
-            <div className="d-flex align-items-center gap-2">
-              <select
-                className="form-select form-select-sm"
-                value={sortBy}
-                onChange={(e) => {
-                  setSortBy(e.target.value);
-                  setPage(1);
-                }}
-                style={{ width: '130px' }}
-              >
-                <option value="name">Sort by Name</option>
-                <option value="value">Sort by Value</option>
-                <option value="createdAt">Sort by Date</option>
-                <option value="startDate">Sort by Start Date</option>
-              </select>
-              
-              <select
-                className="form-select form-select-sm"
-                value={sortOrder}
-                onChange={(e) => {
-                  setSortOrder(e.target.value);
-                  setPage(1);
-                }}
-                style={{ width: '100px' }}
-              >
-                <option value="asc">Ascending</option>
-                <option value="desc">Descending</option>
-              </select>
-            </div>
+            <select
+              className="form-select form-select-sm"
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value);
+                setPage(1);
+              }}
+              style={{ width: '120px' }}
+            >
+              <option value="name">Sort by Name</option>
+              <option value="createdAt">Sort by Date</option>
+              <option value="value">Sort by Value</option>
+              <option value="type">Sort by Type</option>
+            </select>
+            
+            <select
+              className="form-select form-select-sm"
+              value={sortOrder}
+              onChange={(e) => {
+                setSortOrder(e.target.value);
+                setPage(1);
+              }}
+              style={{ width: '100px' }}
+            >
+              <option value="asc">Ascending</option>
+              <option value="desc">Descending</option>
+            </select>
 
-            {/* Search */}
             <div className="input-group" style={{ width: '280px' }}>
               <input
                 type="text"
@@ -372,7 +447,6 @@ const Discounts = () => {
         </div>
       </div>
 
-      {/* Discounts Table */}
       <div className="table-wrapper">
         <table className="table table-bordered table-hover custom-table mb-0">
           <thead>
@@ -392,15 +466,15 @@ const Discounts = () => {
                 </div>
               </th>
               <th style={{ width: '50px' }}>#</th>
-              <th style={{ minWidth: '150px' }}>Discount Name</th>
-              <th style={{ width: '120px' }}>Type</th>
-              <th style={{ width: '120px' }}>Value</th>
-              <th style={{ width: '150px' }}>Start Date</th>
-              <th style={{ width: '150px' }}>End Date</th>
-              <th style={{ width: '100px' }}>Duration</th>
+              <th style={{ width: '180px' }}>Discount Name</th>
+              <th style={{ width: '100px' }}>Code</th>
+              <th style={{ width: '100px' }}>Type</th>
+              <th style={{ width: '100px' }}>Value</th>
+              <th style={{ width: '120px' }}>Start Date</th>
+              <th style={{ width: '120px' }}>End Date</th>
               <th style={{ width: '100px' }}>Status</th>
-              <th style={{ width: '90px' }}>Active</th>
-              <th style={{ width: '120px' }}>Created</th>
+              <th style={{ width: '90px' }}>Usage Limit</th>
+              <th style={{ width: '100px' }}>Created</th>
               <th style={{ width: '180px' }} className="action-buttons">Actions</th>
             </tr>
           </thead>
@@ -418,31 +492,13 @@ const Discounts = () => {
             ) : discounts.length ? (
               discounts.map((discount, index) => {
                 const isSelected = selectedDiscounts.includes(discount._id);
-                const isExpired = discount.status === 'expired';
-                const isUpcoming = discount.status === 'upcoming';
-                
-                // Calculate duration
-                let duration = 'No limit';
-                if (discount.startDate && discount.endDate) {
-                  const start = new Date(discount.startDate);
-                  const end = new Date(discount.endDate);
-                  const diffDays = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-                  duration = `${diffDays} days`;
-                } else if (discount.startDate && !discount.endDate) {
-                  duration = 'From start date';
-                } else if (!discount.startDate && discount.endDate) {
-                  duration = 'Until end date';
-                }
+                const status = getStatus(discount);
                 
                 return (
                   <tr 
                     key={discount._id}
                     className={isSelected ? 'table-primary' : ''}
-                    style={{
-                      ...(isSelected && { backgroundColor: 'rgba(13, 110, 253, 0.1)' }),
-                      ...(isExpired && { opacity: 0.7, backgroundColor: 'rgba(220, 53, 69, 0.05)' }),
-                      ...(isUpcoming && { backgroundColor: 'rgba(255, 193, 7, 0.05)' })
-                    }}
+                    style={isSelected ? { backgroundColor: 'rgba(13, 110, 253, 0.1)' } : {}}
                   >
                     <td style={{ textAlign: 'center' }}>
                       <div className="d-flex justify-content-center align-items-center">
@@ -462,13 +518,26 @@ const Discounts = () => {
                     <td>
                       <div className="d-flex flex-column">
                         <strong>{discount.name}</strong>
-                        <small className="text-muted">ID: {discount._id.substring(0, 8)}...</small>
+                        {discount.description && (
+                          <small className="text-muted text-ellipsis" title={discount.description}>
+                            {discount.description.substring(0, 50)}
+                            {discount.description.length > 50 ? '...' : ''}
+                          </small>
+                        )}
                       </div>
                     </td>
                     
                     <td>
-                      <div className="d-flex align-items-center gap-2">
-                        {getTypeIcon(discount.type)}
+                      <code className="bg-light p-1 rounded">{discount.code}</code>
+                    </td>
+                    
+                    <td>
+                      <div className="d-flex align-items-center gap-1">
+                        {discount.type === 'percentage' ? (
+                          <FaPercentage size={14} className="text-primary" />
+                        ) : (
+                          <FaRupeeSign size={14} className="text-success" />
+                        )}
                         <span className="text-capitalize">
                           {discount.type}
                         </span>
@@ -477,88 +546,72 @@ const Discounts = () => {
                     
                     <td>
                       <div className={`fw-bold ${discount.type === 'percentage' ? 'text-primary' : 'text-success'}`}>
-                        {discount.type === 'percentage' ? (
-                          <>
-                            {discount.value}%
-                          </>
-                        ) : (
-                          <>
-                            ₹{discount.value}
-                          </>
-                        )}
+                        {discount.type === 'percentage' ? `${discount.value}%` : `₹${discount.value}`}
                       </div>
+                    </td>
+                    
+                    <td>
+                      {discount.startDate ? (
+                        <div className="d-flex align-items-center gap-1">
+                          <FaCalendarAlt size={12} />
+                          {formatDate(discount.startDate)}
+                        </div>
+                      ) : '-'}
+                    </td>
+                    
+                    <td>
+                      {discount.endDate ? (
+                        <div className="d-flex align-items-center gap-1">
+                          <FaCalendarAlt size={12} />
+                          {formatDate(discount.endDate)}
+                        </div>
+                      ) : '-'}
                     </td>
                     
                     <td>
                       <div className="d-flex flex-column">
-                        {discount.startDate ? (
-                          <>
+                        <button
+                          className={`btn btn-sm ${status === 'active' ? 'btn-success' : status === 'expired' ? 'btn-danger' : status === 'upcoming' ? 'btn-warning' : 'btn-secondary'}`}
+                          onClick={() => handleToggleActive(discount._id, discount.isActive)}
+                          title={discount.isActive ? 'Click to deactivate' : 'Click to activate'}
+                        >
+                          {status === 'active' ? (
                             <span className="d-flex align-items-center gap-1">
-                              <FaCalendarAlt size={12} />
-                              {formatDate(discount.startDate)}
+                              <FaToggleOn size={14} />
+                              Active
                             </span>
-                            <small className="text-muted">
-                              {formatDateTime(discount.startDate)}
-                            </small>
-                          </>
-                        ) : (
-                          <span className="text-muted">No start date</span>
-                        )}
-                      </div>
-                    </td>
-                    
-                    <td>
-                      <div className="d-flex flex-column">
-                        {discount.endDate ? (
-                          <>
+                          ) : status === 'expired' ? (
                             <span className="d-flex align-items-center gap-1">
-                              <FaCalendarAlt size={12} />
-                              {formatDate(discount.endDate)}
+                              <FaClock size={12} />
+                              Expired
                             </span>
-                            <small className="text-muted">
-                              {formatDateTime(discount.endDate)}
-                            </small>
-                          </>
-                        ) : (
-                          <span className="text-muted">No end date</span>
+                          ) : status === 'upcoming' ? (
+                            <span className="d-flex align-items-center gap-1">
+                              <FaClock size={12} />
+                              Upcoming
+                            </span>
+                          ) : (
+                            <span className="d-flex align-items-center gap-1">
+                              <FaToggleOff size={14} />
+                              Inactive
+                            </span>
+                          )}
+                        </button>
+                        {status === 'expired' && (
+                          <small className="text-danger mt-1">
+                            Ended {formatDate(discount.endDate)}
+                          </small>
                         )}
                       </div>
                     </td>
                     
                     <td>
-                      <div className="d-flex align-items-center gap-1">
-                        <FaClock size={12} className="text-muted" />
-                        <span>{duration}</span>
-                      </div>
-                    </td>
-                    
-                    <td>
-                      {getStatusBadge(discount.status)}
-                      {discount.status === 'expired' && (
-                        <small className="d-block text-danger">
-                          <FaExclamationTriangle size={10} /> Expired
-                        </small>
-                      )}
-                    </td>
-                    
-                    <td>
-                      <button
-                        className={`btn btn-sm ${discount.isActive ? 'btn-success' : 'btn-danger'}`}
-                        onClick={() => handleToggleActive(discount._id, discount.isActive)}
-                        title={discount.isActive ? 'Click to deactivate' : 'Click to activate'}
-                      >
-                        {discount.isActive ? (
-                          <>
-                            <FaToggleOn className="me-1" />
-                            Yes
-                          </>
-                        ) : (
-                          <>
-                            <FaToggleOff className="me-1" />
-                            No
-                          </>
-                        )}
-                      </button>
+                      {discount.usageLimit ? (
+                        <div className="text-center">
+                          <span className="badge bg-info">{discount.usedCount || 0}/{discount.usageLimit}</span>
+                          <small className="d-block text-muted">Used/Limit</small>
+                        </div>
+                      ) : 'Unlimited'}
                     </td>
                     
                     <td className="date-cell">
@@ -628,7 +681,6 @@ const Discounts = () => {
         </table>
       </div>
 
-      {/* Bulk Action Bar */}
       {selectedCount > 0 && (
         <div className="bulk-action-bar fixed-bottom bg-white border-top shadow-lg p-3">
           <div className="container-fluid">
@@ -667,7 +719,6 @@ const Discounts = () => {
         </div>
       )}
 
-      {/* Pagination */}
       {discounts.length > 0 && !isLoading && (
         <div className="pagination-container d-flex justify-content-between align-items-center mt-3">
           <div className="d-flex align-items-center gap-2">
@@ -727,7 +778,6 @@ const Discounts = () => {
           </div>
         </div>
       )}
-
     </div>
   );
 };

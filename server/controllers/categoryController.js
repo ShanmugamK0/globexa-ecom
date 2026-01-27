@@ -1,6 +1,6 @@
-// controllers/categoryController.js
 import { Category } from '../models/categoryModel.js';
 import mongoose from 'mongoose';
+import fs from 'fs';
 
 // ========== HELPER FUNCTIONS ==========
 const generateSlug = (name) => {
@@ -28,26 +28,61 @@ const validateAttributes = (attributes) => {
   return true;
 };
 
+// Helper to parse FormData fields
+const parseFormDataField = (field) => {
+  if (field === undefined || field === null) return null;
+  
+  // If it's already an object/array, return it
+  if (typeof field === 'object') return field;
+  
+  // If it's a string, try to parse it as JSON
+  if (typeof field === 'string') {
+    // Check if it looks like JSON (starts with { or [)
+    if (field.trim().startsWith('{') || field.trim().startsWith('[')) {
+      try {
+        return JSON.parse(field);
+      } catch (error) {
+        // If parsing fails, return the original string
+        return field;
+      }
+    }
+    // Handle boolean strings
+    if (field === 'true') return true;
+    if (field === 'false') return false;
+    // Handle empty strings
+    if (field === '') return null;
+    // Return the string
+    return field;
+  }
+  
+  // Return other types as-is
+  return field;
+};
+
 // ========== CREATE CATEGORY ==========
 export const createCategory = async (req, res) => {
   try {
-    console.log('Request Body:', req.body);
-    const {
-      name,
-      parentCategory,
-      description,
-      image,
-      icon,
-      isFeatured,
-      isActive,
-      metaTitle,
-      metaDescription,
-      attributes,
-      sortOrder
-    } = req.body;
+    // Parse all fields from FormData
+    const name = parseFormDataField(req.body.name);
+    const parentCategory = parseFormDataField(req.body.parentCategory);
+    const description = parseFormDataField(req.body.description);
+    const metaTitle = parseFormDataField(req.body.metaTitle);
+    const metaDescription = parseFormDataField(req.body.metaDescription);
+    
+    // Parse boolean and number fields
+    const isFeatured = parseFormDataField(req.body.isFeatured) === true || parseFormDataField(req.body.isFeatured) === 'true';
+    const isActive = parseFormDataField(req.body.isActive) === undefined ? true : 
+                    (parseFormDataField(req.body.isActive) === true || parseFormDataField(req.body.isActive) === 'true');
+    const sortOrder = parseInt(parseFormDataField(req.body.sortOrder)) || 0;
+    
+    // Parse JSON fields
+    const attributes = parseFormDataField(req.body.attributes) || [];
+    const categoryHierarchy = parseFormDataField(req.body.categoryHierarchy);
 
-    // Validation
-    if (!name || name.trim() === '') {
+    // ===== VALIDATION =====
+    
+    // Required field validation
+    if (!name || typeof name !== 'string' || name.trim() === '') {
       return res.status(400).json({
         success: false,
         message: 'Category name is required'
@@ -68,7 +103,7 @@ export const createCategory = async (req, res) => {
 
     // Validate parent category if provided
     let parentCategoryData = null;
-    if (parentCategory) {
+    if (parentCategory && parentCategory !== 'null') {
       if (!mongoose.Types.ObjectId.isValid(parentCategory)) {
         return res.status(400).json({
           success: false,
@@ -83,17 +118,9 @@ export const createCategory = async (req, res) => {
           message: 'Parent category not found'
         });
       }
-
-      // Prevent circular reference
-      if (parentCategory === req.body._id) {
-        return res.status(400).json({
-          success: false,
-          message: 'Category cannot be its own parent'
-        });
-      }
     }
 
-    // Validate attributes if provided
+    // Validate attributes
     if (attributes && !validateAttributes(attributes)) {
       return res.status(400).json({
         success: false,
@@ -113,30 +140,52 @@ export const createCategory = async (req, res) => {
       });
     }
 
-    // Create category - ancestors will be automatically populated by middleware
-    const category = new Category({
+    // ===== FILE HANDLING =====
+    let imagePath = '';
+    let iconPath = '';
+
+    if (req.files) {
+      // Handle category image
+      if (req.files.image && req.files.image[0]) {
+        imagePath = `/uploads/categories/images/${req.files.image[0].filename}`;
+      }
+      
+      // Handle category icon
+      if (req.files.icon && req.files.icon[0]) {
+        iconPath = `/uploads/categories/icons/${req.files.icon[0].filename}`;
+      }
+    }
+
+    // ===== CREATE CATEGORY DATA =====
+    const categoryData = {
       name: name.trim(),
       slug,
-      parentCategory: parentCategory || null,
-      description: description?.trim(),
-      image,
-      icon,
-      isFeatured: isFeatured || false,
-      isActive: isActive !== undefined ? isActive : true,
-      metaTitle: metaTitle?.trim(),
-      metaDescription: metaDescription?.trim(),
-      attributes: attributes || [],
-      sortOrder: sortOrder || 0,
-      createdBy: req.user?._id // Assuming you have user authentication
-    });
+      description: description?.trim() || '',
+      isFeatured,
+      isActive,
+      metaTitle: metaTitle?.trim() || '',
+      metaDescription: metaDescription?.trim() || '',
+      attributes: Array.isArray(attributes) ? attributes : [],
+      sortOrder,
+      createdBy: req.user?._id,
+      image: imagePath,  // Add image path
+      icon: iconPath     // Add icon path
+    };
 
+    // Add parent category
+    if (parentCategory && parentCategory !== 'null') {
+      categoryData.parentCategory = parentCategory;
+    }
+
+    // Create category
+    const category = new Category(categoryData);
     await category.save();
 
     // Get the category with populated fields
     const populatedCategory = await Category.findById(category._id)
       .populate('parentCategory', 'name slug level')
       .populate('createdBy', 'name email')
-      .exec();
+      .lean();
 
     res.status(201).json({
       success: true,
@@ -144,9 +193,8 @@ export const createCategory = async (req, res) => {
       data: populatedCategory
     });
 
-  } catch (error) {
-    console.error('Create Category Error:', error);
-    
+  } catch (error) {    
+    // Handle duplicate key errors
     if (error.code === 11000) {
       return res.status(400).json({
         success: false,
@@ -154,7 +202,16 @@ export const createCategory = async (req, res) => {
       });
     }
 
+    // Handle circular reference errors
     if (error.message.includes('Circular reference')) {
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    // Handle file upload errors
+    if (error.message.includes('Only image files are allowed')) {
       return res.status(400).json({
         success: false,
         message: error.message
@@ -164,11 +221,10 @@ export const createCategory = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to create category',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
-
 // ========== GET ALL CATEGORIES ==========
 export const getAllCategories = async (req, res) => {
   try {
@@ -272,11 +328,10 @@ export const getAllCategories = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get All Categories Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to retrieve categories',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
@@ -290,7 +345,7 @@ const buildCategoryTreeWithAncestors = async (categories) => {
   for (const category of categories) {
     const categoryWithChildren = {
       ...category,
-      fullPath: category.ancestors ? category.ancestors.map(a => a.name).concat(category.name).join(' > ') : category.name,
+      fullPath: category.ancestors ? category.ancestors.map(a => a.name).concat(cat.name).join(' > ') : category.name,
       children: []
     };
     
@@ -366,10 +421,10 @@ export const getCategoryById = async (req, res) => {
     .sort({ sortOrder: 1, name: 1 })
     .lean();
 
-    // Add virtual properties
+    // Add virtual properties - FIXED: Changed 'cat.name' to 'category.name'
     const categoryWithExtras = {
       ...category,
-      fullPath: category.ancestors ? category.ancestors.map(a => a.name).concat(category.name).join(' > ') : category.name,
+      fullPath: category.ancestors ? category.ancestors.map(a => a.name).concat(category.name).join(' > ') : category.name, // FIX HERE
       slugPath: category.ancestors ? category.ancestors.map(a => a.slug).concat(category.slug).join('/') : category.slug,
       children,
       descendantsCount,
@@ -383,11 +438,10 @@ export const getCategoryById = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get Category By ID Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to retrieve category',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
@@ -427,7 +481,7 @@ export const getCategoryBySlug = async (req, res) => {
 
     const categoryWithExtras = {
       ...category,
-      fullPath: category.ancestors ? category.ancestors.map(a => a.name).concat(category.name).join(' > ') : category.name,
+      fullPath: category.ancestors ? category.ancestors.map(a => a.name).concat(cat.name).join(' > ') : category.name,
       slugPath: category.ancestors ? category.ancestors.map(a => a.slug).concat(category.slug).join('/') : category.slug,
       breadcrumbs,
       children
@@ -440,50 +494,134 @@ export const getCategoryBySlug = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get Category By Slug Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to retrieve category',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
 
 // ========== UPDATE CATEGORY ==========
 export const updateCategory = async (req, res) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-  
   try {
     const { id } = req.params;
-    const updates = req.body;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid category ID'
-      });
-    }
-
-    // Check if category exists
-    const category = await Category.findById(id).session(session);
+    
+    // Find category
+    const category = await Category.findById(id);
     if (!category) {
-      await session.abortTransaction();
       return res.status(404).json({
         success: false,
         message: 'Category not found'
       });
     }
+    
+    // Parse form data with better handling
+    const parseField = (field) => {
+      if (field === undefined || field === null) {
+        return '';
+      }
+      if (typeof field === 'string') {
+        return field.trim();
+      }
+      if (typeof field === 'boolean' || typeof field === 'number') {
+        return field;
+      }
+      if (Array.isArray(field)) {
+        try {
+          if (typeof field[0] === 'string') {
+            return field[0].trim();
+          }
+        } catch (error) {
+          return '';
+        }
+      }
+      return '';
+    };
 
-    // Prevent updating to existing name
-    if (updates.name && updates.name.trim() !== category.name) {
-      const existingName = await Category.findOne({
-        name: { $regex: new RegExp(`^${updates.name.trim()}$`, 'i') },
+    // Parse each field
+    const name = parseField(req.body.name);
+    
+    const parentCategory = parseField(req.body.parentCategory);
+    const description = parseField(req.body.description);
+    const metaTitle = parseField(req.body.metaTitle);
+    const metaDescription = parseField(req.body.metaDescription);
+    
+    // Parse boolean fields
+    const parseBoolean = (field) => {
+      const value = parseField(field);
+      if (value === true || value === 'true' || value === '1' || value === 1) {
+        return true;
+      }
+      if (value === false || value === 'false' || value === '0' || value === 0) {
+        return false;
+      }
+      // If updating without changing the boolean field, return current value
+      if (value === '') {
+        return undefined;
+      }
+      return Boolean(value);
+    };
+
+    // Parse number field
+    const parseNumber = (field) => {
+      const value = parseField(field);
+      if (value === '' || value === null || value === undefined) {
+        return undefined;
+      }
+      const num = parseInt(value);
+      return isNaN(num) ? undefined : num;
+    };
+
+    // Get values with fallbacks
+    const isFeatured = req.body.isFeatured !== undefined ? parseBoolean(req.body.isFeatured) : category.isFeatured;
+    const isActive = req.body.isActive !== undefined ? parseBoolean(req.body.isActive) : category.isActive;
+    const sortOrder = req.body.sortOrder !== undefined ? parseNumber(req.body.sortOrder) : category.sortOrder;
+
+    // Parse JSON fields
+    let attributes = [];
+    try {
+      if (req.body.attributes) {
+        const parsed = typeof req.body.attributes === 'string' 
+          ? JSON.parse(req.body.attributes) 
+          : req.body.attributes;
+        attributes = Array.isArray(parsed) ? parsed : [];
+      }
+    } catch (error) {
+      attributes = category.attributes;
+    }
+
+    let categoryHierarchy = [];
+    try {
+      if (req.body.categoryHierarchy) {
+        const parsed = typeof req.body.categoryHierarchy === 'string'
+          ? JSON.parse(req.body.categoryHierarchy)
+          : req.body.categoryHierarchy;
+        categoryHierarchy = Array.isArray(parsed) ? parsed : [];
+      }
+    } catch (error) {
+      categoryHierarchy = category.categoryHierarchy || [];
+    }
+
+    // ===== VALIDATION =====
+    const nameIsBeingUpdated = req.body.name !== undefined;
+    
+    if (nameIsBeingUpdated) {
+      // If name field is provided in the request, validate it
+      if (typeof name !== 'string' || name.trim() === '') {
+        return res.status(400).json({
+          success: false,
+          message: 'Category name is required when provided'
+        });
+      }
+
+      // Check if category with same name already exists (excluding current category)
+      const existingCategory = await Category.findOne({ 
+        name: { $regex: new RegExp(`^${name.trim()}$`, 'i') },
         _id: { $ne: id }
-      }).session(session);
+      });
       
-      if (existingName) {
-        await session.abortTransaction();
+      if (existingCategory) {
         return res.status(400).json({
           success: false,
           message: 'Category with this name already exists'
@@ -491,53 +629,38 @@ export const updateCategory = async (req, res) => {
       }
     }
 
-    // Validate parent category
-    if (updates.hasOwnProperty('parentCategory')) {
-      if (updates.parentCategory === null || updates.parentCategory === '') {
-        updates.parentCategory = null;
-      } else if (updates.parentCategory) {
-        if (!mongoose.Types.ObjectId.isValid(updates.parentCategory)) {
-          await session.abortTransaction();
-          return res.status(400).json({
-            success: false,
-            message: 'Invalid parent category ID'
-          });
-        }
+    // If name is not being updated, use the existing name
+    const finalName = nameIsBeingUpdated && name ? name.trim() : category.name;
 
-        // Check if parent exists
-        const parentExists = await Category.findById(updates.parentCategory).session(session);
-        if (!parentExists) {
-          await session.abortTransaction();
-          return res.status(404).json({
-            success: false,
-            message: 'Parent category not found'
-          });
-        }
+    // Validate parent category if provided
+    let parentCategoryData = null;
+    if (parentCategory !== undefined && parentCategory !== '' && parentCategory !== 'null') {
+      
+      if (parentCategory === id) {
+        return res.status(400).json({
+          success: false,
+          message: 'Category cannot be its own parent'
+        });
+      }
+      
+      if (!mongoose.Types.ObjectId.isValid(parentCategory)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid parent category ID'
+        });
+      }
 
-        // Prevent circular reference
-        if (updates.parentCategory === id) {
-          await session.abortTransaction();
-          return res.status(400).json({
-            success: false,
-            message: 'Category cannot be its own parent'
-          });
-        }
-
-        // Use the model method to check circular reference
-        const isCircular = await category.checkCircularReference(id, updates.parentCategory);
-        if (isCircular) {
-          await session.abortTransaction();
-          return res.status(400).json({
-            success: false,
-            message: 'Cannot make a category a child of its descendant'
-          });
-        }
+      parentCategoryData = await Category.findById(parentCategory);
+      if (!parentCategoryData) {
+        return res.status(404).json({
+          success: false,
+          message: 'Parent category not found'
+        });
       }
     }
 
-    // Validate attributes
-    if (updates.attributes && !validateAttributes(updates.attributes)) {
-      await session.abortTransaction();
+    // Validate attributes if provided
+    if (req.body.attributes !== undefined && !validateAttributes(attributes)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid attributes format'
@@ -545,54 +668,121 @@ export const updateCategory = async (req, res) => {
     }
 
     // Generate new slug if name changed
-    if (updates.name && updates.name.trim() !== category.name) {
-      const newSlug = generateSlug(updates.name);
+    let slug = category.slug;
+    if (nameIsBeingUpdated && name && name.trim() !== category.name) {
+      slug = generateSlug(name);
       
-      // Check if new slug exists
-      const existingSlug = await Category.findOne({
-        slug: newSlug,
-        _id: { $ne: id }
-      }).session(session);
-      
+      // Check if new slug already exists
+      const existingSlug = await Category.findOne({ 
+        slug, 
+        _id: { $ne: id } 
+      });
       if (existingSlug) {
-        await session.abortTransaction();
         return res.status(400).json({
           success: false,
           message: 'Category with this slug already exists'
         });
       }
+    }
+
+    // ===== FILE HANDLING =====
+    let imagePath = category.image;
+    let iconPath = category.icon;
+
+    if (req.files) {
+      // Handle category image update
+      if (req.files.image && req.files.image[0]) {
+        // Delete old image if exists
+        if (category.image && fs.existsSync(`.${category.image}`)) {
+          fs.unlinkSync(`.${category.image}`);
+        }
+        imagePath = `/uploads/categories/images/${req.files.image[0].filename}`;
+      }
       
-      updates.slug = newSlug;
+      // Handle category icon update
+      if (req.files.icon && req.files.icon[0]) {
+        // Delete old icon if exists
+        if (category.icon && fs.existsSync(`.${category.icon}`)) {
+          fs.unlinkSync(`.${category.icon}`);
+        }
+        iconPath = `/uploads/categories/icons/${req.files.icon[0].filename}`;
+      }
     }
 
-    // Add updatedBy user
-    if (req.user) {
-      updates.updatedBy = req.user._id;
+    // ===== UPDATE CATEGORY DATA =====
+    // Only update fields that are provided
+    const updateData = {
+      updatedAt: Date.now()
+    };
+
+    if (nameIsBeingUpdated && name) {
+      updateData.name = finalName;
+      updateData.slug = slug;
+    }
+    
+    if (req.body.description !== undefined) {
+      updateData.description = description?.trim() || '';
+    }
+    
+    if (req.body.isFeatured !== undefined) {
+      updateData.isFeatured = isFeatured;
+    }
+    
+    if (req.body.isActive !== undefined) {
+      updateData.isActive = isActive;
+    }
+    
+    if (req.body.metaTitle !== undefined) {
+      updateData.metaTitle = metaTitle?.trim() || '';
+    }
+    
+    if (req.body.metaDescription !== undefined) {
+      updateData.metaDescription = metaDescription?.trim() || '';
+    }
+    
+    if (req.body.attributes !== undefined) {
+      updateData.attributes = Array.isArray(attributes) ? attributes : [];
+    }
+    
+    if (req.body.sortOrder !== undefined) {
+      updateData.sortOrder = sortOrder;
+    }
+    
+    if (imagePath !== category.image) {
+      updateData.image = imagePath;
+    }
+    
+    if (iconPath !== category.icon) {
+      updateData.icon = iconPath;
+    }
+    
+    // Update parent category if provided
+    if (parentCategory !== undefined) {
+      if (parentCategory && parentCategory !== 'null') {
+        updateData.parentCategory = parentCategory;
+      } else {
+        updateData.parentCategory = null;
+      }
+    }
+    
+    if (req.body.categoryHierarchy !== undefined) {
+      updateData.categoryHierarchy = categoryHierarchy;
     }
 
-    // Trim string fields
-    if (updates.name) updates.name = updates.name.trim();
-    if (updates.description) updates.description = updates.description.trim();
-    if (updates.metaTitle) updates.metaTitle = updates.metaTitle.trim();
-    if (updates.metaDescription) updates.metaDescription = updates.metaDescription.trim();
-
-    // Update category
-    Object.keys(updates).forEach(key => {
-      category[key] = updates[key];
+    // Apply the updates
+    Object.keys(updateData).forEach(key => {
+      if (updateData[key] !== undefined) {
+        category[key] = updateData[key];
+      }
     });
 
-    await category.save({ session });
+    await category.save();
 
-    // The middleware will automatically update ancestors for this category
-    // and all its descendants when parentCategory changes
-
-    await session.commitTransaction();
-
-    // Get updated category with populated fields
-    const updatedCategory = await Category.findById(id)
+    // Get the updated category with populated fields
+    const updatedCategory = await Category.findById(category._id)
       .populate('parentCategory', 'name slug level')
-      .populate('updatedBy', 'name email')
-      .exec();
+      .populate('createdBy', 'name email')
+      .lean();
 
     res.status(200).json({
       success: true,
@@ -601,9 +791,7 @@ export const updateCategory = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Update Category Error:', error);
-    await session.abortTransaction();
-    
+    // Handle duplicate key errors
     if (error.code === 11000) {
       return res.status(400).json({
         success: false,
@@ -611,7 +799,16 @@ export const updateCategory = async (req, res) => {
       });
     }
 
+    // Handle circular reference errors
     if (error.message.includes('Circular reference')) {
+      return res.status(400).json({
+        success: false,
+        message: error.message
+      });
+    }
+
+    // Handle file upload errors
+    if (error.message.includes('Only image files are allowed')) {
       return res.status(400).json({
         success: false,
         message: error.message
@@ -621,24 +818,18 @@ export const updateCategory = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to update category',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
-  } finally {
-    session.endSession();
   }
 };
 
 // ========== DELETE CATEGORY ==========
 export const deleteCategory = async (req, res) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-  
   try {
     const { id } = req.params;
     const { method = 'soft' } = req.query; // 'soft' or 'hard'
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      await session.abortTransaction();
       return res.status(400).json({
         success: false,
         message: 'Invalid category ID'
@@ -646,9 +837,8 @@ export const deleteCategory = async (req, res) => {
     }
 
     // Check if category exists
-    const category = await Category.findById(id).session(session);
+    const category = await Category.findById(id);
     if (!category) {
-      await session.abortTransaction();
       return res.status(404).json({
         success: false,
         message: 'Category not found'
@@ -656,81 +846,35 @@ export const deleteCategory = async (req, res) => {
     }
 
     // Check if category has children
-    const childCount = await Category.countDocuments({ parentCategory: id }).session(session);
+    const childCount = await Category.countDocuments({ parentCategory: id });
     if (childCount > 0) {
-      await session.abortTransaction();
       return res.status(400).json({
         success: false,
         message: 'Cannot delete category with subcategories. Please delete subcategories first or reassign them.'
       });
     }
 
-    // Check if category has products
-    // Note: You'll need to import Product model
-    // const Product = mongoose.model('Product');
-    // const productCount = await Product.countDocuments({ category: id }).session(session);
-    // if (productCount > 0) {
-    //   await session.abortTransaction();
-    //   return res.status(400).json({
-    //     success: false,
-    //     message: 'Cannot delete category with associated products. Please reassign products first.'
-    //   });
-    // }
-
-    if (method === 'hard') {
-      // Hard delete
-      await Category.findByIdAndDelete(id).session(session);
-      await session.commitTransaction();
-      
-      res.status(200).json({
-        success: true,
-        message: 'Category permanently deleted successfully'
-      });
-    } else {
-      // Soft delete
-      category.isActive = false;
-      category.updatedBy = req.user?._id;
-      await category.save({ session });
-      await session.commitTransaction();
-      
-      res.status(200).json({
-        success: true,
-        message: 'Category deactivated successfully',
-        data: category
-      });
-    }
+    await Category.findByIdAndDelete(id);
+    res.status(200).json({
+      success: true,
+      message: 'Category permanently deleted successfully'
+    });
 
   } catch (error) {
-    console.error('Delete Category Error:', error);
-    await session.abortTransaction();
-    
-    if (error.name === 'ValidationError') {
-      return res.status(400).json({
-        success: false,
-        message: error.message
-      });
-    }
-
     res.status(500).json({
       success: false,
       message: 'Failed to delete category',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
-  } finally {
-    session.endSession();
   }
 };
 
 // ========== BULK UPDATE CATEGORIES ==========
 export const bulkUpdateCategories = async (req, res) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-  
   try {
     const { ids, updates } = req.body;
 
     if (!Array.isArray(ids) || ids.length === 0) {
-      await session.abortTransaction();
       return res.status(400).json({
         success: false,
         message: 'Category IDs array is required'
@@ -740,7 +884,6 @@ export const bulkUpdateCategories = async (req, res) => {
     // Validate all IDs
     const invalidIds = ids.filter(id => !mongoose.Types.ObjectId.isValid(id));
     if (invalidIds.length > 0) {
-      await session.abortTransaction();
       return res.status(400).json({
         success: false,
         message: `Invalid category IDs: ${invalidIds.join(', ')}`
@@ -757,9 +900,8 @@ export const bulkUpdateCategories = async (req, res) => {
       }
     });
 
-    // Note: We don't allow bulk parentCategory updates as it requires complex hierarchy updates
+    // Note: We don't allow bulk parentCategory updates
     if (updates.parentCategory) {
-      await session.abortTransaction();
       return res.status(400).json({
         success: false,
         message: 'Cannot update parentCategory in bulk operation. Please update categories individually.'
@@ -767,7 +909,6 @@ export const bulkUpdateCategories = async (req, res) => {
     }
 
     if (Object.keys(updateData).length === 0) {
-      await session.abortTransaction();
       return res.status(400).json({
         success: false,
         message: 'No valid fields to update'
@@ -777,16 +918,14 @@ export const bulkUpdateCategories = async (req, res) => {
     // Add updatedBy if user is authenticated
     if (req.user) {
       updateData.updatedBy = req.user._id;
+      updateData.updatedAt = new Date();
     }
 
     // Perform bulk update
     const result = await Category.updateMany(
       { _id: { $in: ids } },
-      { $set: updateData },
-      { session }
+      { $set: updateData }
     );
-
-    await session.commitTransaction();
 
     res.status(200).json({
       success: true,
@@ -798,15 +937,11 @@ export const bulkUpdateCategories = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Bulk Update Categories Error:', error);
-    await session.abortTransaction();
     res.status(500).json({
       success: false,
       message: 'Failed to update categories',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
-  } finally {
-    session.endSession();
   }
 };
 
@@ -834,11 +969,10 @@ export const getCategoryTree = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get Category Tree Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to retrieve category tree',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
@@ -855,11 +989,10 @@ export const getHierarchyList = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get Hierarchy List Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to retrieve hierarchy list',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
@@ -885,11 +1018,10 @@ export const getCategoryBySlugPath = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get Category By Slug Path Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to retrieve category',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
@@ -915,26 +1047,21 @@ export const getBranchCategories = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get Branch Categories Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to retrieve branch categories',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
 
 // ========== MOVE CATEGORY ==========
 export const moveCategory = async (req, res) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-  
   try {
     const { id } = req.params;
     const { newParentId } = req.body;
 
     if (!mongoose.Types.ObjectId.isValid(id)) {
-      await session.abortTransaction();
       return res.status(400).json({
         success: false,
         message: 'Invalid category ID'
@@ -942,9 +1069,8 @@ export const moveCategory = async (req, res) => {
     }
 
     // Check if category exists
-    const category = await Category.findById(id).session(session);
+    const category = await Category.findById(id);
     if (!category) {
-      await session.abortTransaction();
       return res.status(404).json({
         success: false,
         message: 'Category not found'
@@ -954,13 +1080,11 @@ export const moveCategory = async (req, res) => {
     // Use the moveToParent method from the model
     await category.moveToParent(newParentId || null);
 
-    await session.commitTransaction();
-
     // Get updated category
     const updatedCategory = await Category.findById(id)
       .populate('parentCategory', 'name slug level')
       .populate('updatedBy', 'name email')
-      .exec();
+      .lean();
 
     res.status(200).json({
       success: true,
@@ -969,9 +1093,6 @@ export const moveCategory = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Move Category Error:', error);
-    await session.abortTransaction();
-    
     if (error.message.includes('Circular reference')) {
       return res.status(400).json({
         success: false,
@@ -982,10 +1103,8 @@ export const moveCategory = async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to move category',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
-  } finally {
-    session.endSession();
   }
 };
 
@@ -1017,11 +1136,10 @@ export const getFeaturedCategories = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get Featured Categories Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to retrieve featured categories',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
@@ -1069,11 +1187,10 @@ export const searchCategories = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Search Categories Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to search categories',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };
@@ -1132,11 +1249,84 @@ export const getCategoryStats = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get Category Stats Error:', error);
     res.status(500).json({
       success: false,
       message: 'Failed to retrieve category statistics',
-      error: process.env.NODE_ENV === 'development' ? error.message : undefined
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
+    });
+  }
+};
+
+// ========== GET PARENT CHAIN ==========
+export const getParentChain = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid category ID'
+      });
+    }
+
+    const category = await Category.findById(id);
+    if (!category) {
+      return res.status(404).json({
+        success: false,
+        message: 'Category not found'
+      });
+    }
+
+    const chain = await category.getCategoryChain();
+
+    res.status(200).json({
+      success: true,
+      message: 'Parent chain retrieved successfully',
+      data: chain
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve parent chain',
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
+    });
+  }
+};
+
+// ========== GET ALL DESCENDANT IDS ==========
+export const getAllDescendantIds = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid category ID'
+      });
+    }
+
+    const category = await Category.findById(id);
+    if (!category) {
+      return res.status(404).json({
+        success: false,
+        message: 'Category not found'
+      });
+    }
+
+    const descendantIds = await category.getAllDescendantIds();
+
+    res.status(200).json({
+      success: true,
+      message: 'Descendant IDs retrieved successfully',
+      data: descendantIds
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to retrieve descendant IDs',
+      error: process.env.NODE_ENV === 'development' ? error.message : 'Internal server error'
     });
   }
 };

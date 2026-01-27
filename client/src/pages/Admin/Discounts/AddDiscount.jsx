@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Link } from 'react-router-dom';
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 import {
   FaSave,
   FaTimes,
@@ -16,7 +18,18 @@ import {
   FaExclamationTriangle,
   FaClock,
   FaCalendarPlus,
-  FaCalendarMinus
+  FaCalendarMinus,
+  FaTrash,
+  FaEdit,
+  FaArrowLeft,
+  FaArrowRight,
+  FaKey,
+  FaUsers,
+  FaShoppingCart,
+  FaUserCheck,
+  FaUserTimes,
+  FaInfinity,
+  FaHashtag
 } from 'react-icons/fa';
 
 const AddDiscount = () => {
@@ -35,17 +48,22 @@ const AddDiscount = () => {
   // Form state
   const [form, setForm] = useState({
     name: '',
+    code: '',
     type: 'percentage',
     value: '',
+    minPurchase: '',
+    usageLimit: '',
     startDate: '',
     endDate: '',
-    isActive: true
+    isActive: true,
+    isOneTimeUse: false
   });
 
   // Tab configuration
   const tabs = [
-    { id: 'basic', label: 'Discount Details', icon: 'fa-percent' },
-    { id: 'schedule', label: 'Schedule & Validation', icon: 'fa-calendar-alt' }
+    { id: 'basic', label: 'Discount Details', icon: FaPercent },
+    { id: 'validation', label: 'Validation Rules', icon: FaUserCheck },
+    { id: 'schedule', label: 'Schedule', icon: FaCalendarAlt }
   ];
 
   useEffect(() => {
@@ -90,16 +108,27 @@ const AddDiscount = () => {
         const discount = res.data.data;
         setForm({
           name: discount.name || '',
+          code: discount.code || '',
           type: discount.type || 'percentage',
           value: discount.value || '',
+          minPurchase: discount.minPurchase || '',
+          usageLimit: discount.usageLimit || '',
           startDate: discount.startDate ? new Date(discount.startDate).toISOString().split('T')[0] : '',
           endDate: discount.endDate ? new Date(discount.endDate).toISOString().split('T')[0] : '',
-          isActive: discount.isActive ?? true
+          isActive: discount.isActive ?? true,
+          isOneTimeUse: discount.isOneTimeUse || false
+        });
+        toast.success('Discount data loaded successfully!', {
+          position: "top-right",
+          autoClose: 2000,
         });
       }
     } catch (error) {
       console.error('Error fetching discount:', error);
-      alert('Failed to fetch discount details.');
+      toast.error('Failed to fetch discount details. Please try again.', {
+        position: "top-right",
+        autoClose: 3000,
+      });
     } finally {
       setFetching(false);
     }
@@ -116,11 +145,30 @@ const AddDiscount = () => {
         else if (value.length > 100) error = 'Name cannot exceed 100 characters';
         break;
       
+      case 'code':
+        if (!value || value.trim() === '') error = 'Discount code is required';
+        else if (!/^[A-Z0-9]{4,20}$/.test(value.toUpperCase())) {
+          error = 'Code must be 4-20 alphanumeric characters (letters and numbers only)';
+        }
+        break;
+      
       case 'value':
         if (!value || value === '') error = 'Value is required';
         else if (isNaN(value) || parseFloat(value) < 0) error = 'Value must be a positive number';
         else if (form.type === 'percentage' && parseFloat(value) > 100) {
           error = 'Percentage value cannot exceed 100%';
+        }
+        break;
+      
+      case 'minPurchase':
+        if (value && (isNaN(value) || parseFloat(value) < 0)) {
+          error = 'Minimum purchase must be a positive number or zero';
+        }
+        break;
+      
+      case 'usageLimit':
+        if (value && (isNaN(value) || parseFloat(value) < 1)) {
+          error = 'Usage limit must be at least 1 or empty for unlimited';
         }
         break;
       
@@ -139,6 +187,14 @@ const AddDiscount = () => {
       ...prev,
       [name]: newValue
     }));
+
+    // Auto-uppercase code
+    if (name === 'code') {
+      setForm(prev => ({
+        ...prev,
+        [name]: value.toUpperCase()
+      }));
+    }
 
     // Validate on change if field has been touched
     if (touched[name]) {
@@ -191,13 +247,24 @@ const AddDiscount = () => {
     return diffDays;
   };
 
+  const generateRandomCode = () => {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let code = '';
+    for (let i = 0; i < 8; i++) {
+      code += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    setForm(prev => ({ ...prev, code }));
+    setTouched(prev => ({ ...prev, code: true }));
+    setErrors(prev => ({ ...prev, code: '' }));
+  };
+
   const validateForm = () => {
     const newErrors = {};
     const newTouched = {};
     let isValid = true;
 
     // Required fields
-    const requiredFields = ['name', 'value'];
+    const requiredFields = ['name', 'code', 'value'];
     
     requiredFields.forEach(field => {
       newTouched[field] = true;
@@ -205,6 +272,18 @@ const AddDiscount = () => {
       if (error) {
         newErrors[field] = error;
         isValid = false;
+      }
+    });
+
+    // Validate optional fields
+    const optionalFields = ['minPurchase', 'usageLimit'];
+    optionalFields.forEach(field => {
+      if (form[field]) {
+        const error = validateField(field, form[field]);
+        if (error) {
+          newErrors[field] = error;
+          isValid = false;
+        }
       }
     });
 
@@ -231,10 +310,65 @@ const AddDiscount = () => {
     return isValid;
   };
 
+  const showValidationErrors = () => {
+    if (Object.keys(errors).some(key => errors[key])) {
+      toast.error(
+        <div>
+          <div className="fw-bold">Please fix the following errors:</div>
+          <ul className="mb-0 mt-1 ps-3">
+            {Object.entries(errors).map(([field, error]) => 
+              error && <li key={field}>{error}</li>
+            )}
+          </ul>
+        </div>,
+        {
+          position: "top-center",
+          autoClose: 5000,
+          closeOnClick: false,
+          draggable: false,
+        }
+      );
+    }
+  };
+
+  const handleCancel = () => {
+    const confirmToastId = toast.info(
+      <div>
+        <div className="fw-bold">Confirm Cancel</div>
+        <div>Are you sure you want to cancel? All unsaved changes will be lost.</div>
+        <div className="mt-3 d-flex gap-2">
+          <button 
+            className="btn btn-sm btn-danger"
+            onClick={() => {
+              toast.dismiss(confirmToastId);
+              navigate('/dashboard/discounts');
+            }}
+          >
+            Yes, Cancel
+          </button>
+          <button 
+            className="btn btn-sm btn-secondary"
+            onClick={() => toast.dismiss(confirmToastId)}
+          >
+            Continue Editing
+          </button>
+        </div>
+      </div>,
+      {
+        position: "top-center",
+        autoClose: false,
+        closeOnClick: false,
+        draggable: false,
+        closeButton: false,
+      }
+    );
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     
     if (!validateForm()) {
+      showValidationErrors();
       const firstErrorField = document.querySelector('.is-invalid');
       if (firstErrorField) {
         firstErrorField.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -247,48 +381,65 @@ const AddDiscount = () => {
     try {
       const discountData = {
         name: form.name,
+        code: form.code,
         type: form.type,
         value: parseFloat(form.value),
+        minPurchase: form.minPurchase ? parseFloat(form.minPurchase) : 0,
+        usageLimit: form.usageLimit ? parseInt(form.usageLimit) : null,
         startDate: form.startDate || null,
         endDate: form.endDate || null,
-        isActive: form.isActive
+        isActive: form.isActive,
+        isOneTimeUse: form.isOneTimeUse
       };
 
-      let response;
-      if (isEditMode) {
-        response = await axios.put(
-          `http://localhost:8000/api/discounts/${id}`,
-          discountData,
-          {
-            headers: {
-              Authorization: `Bearer ${localStorage.getItem('token')}`
-            }
-          }
-        );
-      } else {
-        response = await axios.post(
-          'http://localhost:8000/api/discounts',
-          discountData,
-          {
-            headers: {
-              Authorization: `Bearer ${localStorage.getItem('token')}`
-            }
-          }
-        );
-      }
+      const savePromise = isEditMode
+        ? axios.put(`http://localhost:8000/api/discounts/${id}`, discountData, {
+            headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+          })
+        : axios.post('http://localhost:8000/api/discounts', discountData, {
+            headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+          });
 
-      if (response.data.success) {
-        alert(`Discount ${isEditMode ? 'updated' : 'created'} successfully!`);
-        navigate('/dashboard/discounts');
-      }
+      toast.promise(
+        savePromise,
+        {
+          pending: {
+            render: `${isEditMode ? 'Updating' : 'Creating'} discount...`,
+            position: "top-right",
+          },
+          success: {
+            render: `Discount "${form.name}" ${isEditMode ? 'updated' : 'created'} successfully!`,
+            type: "success",
+            position: "top-right",
+            autoClose: 3000,
+            icon: '✅',
+            onClose: () => {
+              navigate('/dashboard/discounts');
+            }
+          },
+          error: {
+            render({ data }) {
+              const errorMsg = data?.response?.data?.message || 
+                             data?.response?.data?.error ||
+                             `Failed to ${isEditMode ? 'update' : 'create'} discount. Please try again.`;
+              return (
+                <div>
+                  <div className="fw-bold">Error!</div>
+                  <div>{errorMsg}</div>
+                </div>
+              );
+            },
+            type: "error",
+            position: "top-right",
+            autoClose: 5000,
+            icon: '❌'
+          }
+        }
+      );
+
     } catch (error) {
       console.error('Error saving discount:', error);
-      
-      if (error.response?.data?.message) {
-        alert(error.response.data.message);
-      } else {
-        alert(`Failed to ${isEditMode ? 'update' : 'create'} discount. Please try again.`);
-      }
+      // Error is handled in toast.promise
     } finally {
       setLoading(false);
     }
@@ -301,6 +452,7 @@ const AddDiscount = () => {
     return (
       <div className="content-area">
         <div className="container-fluid">
+          <ToastContainer />
           <div className="text-center py-5">
             <div className="spinner-border text-primary" role="status">
               <span className="visually-hidden">Loading...</span>
@@ -315,6 +467,19 @@ const AddDiscount = () => {
   return (
     <div className="content-area" style={{ overflow: 'auto' }}>
       <div className="container-fluid">
+        <ToastContainer
+          position="top-right"
+          autoClose={3000}
+          hideProgressBar={false}
+          newestOnTop
+          closeOnClick
+          rtl={false}
+          pauseOnFocusLoss
+          draggable
+          pauseOnHover
+          theme="light"
+        />
+
         {/* Main Page Breadcrumbs */}
         <nav aria-label="breadcrumb" className="mb-3">
           <ol className="breadcrumb mb-0 p-3 bg-white rounded">
@@ -369,7 +534,7 @@ const AddDiscount = () => {
                         className={`nav-link ${activeTab === tab.id ? 'active' : ''}`}
                         onClick={() => setActiveTab(tab.id)}
                       >
-                        <i className={`fas ${tab.icon} me-1`}></i>
+                        <tab.icon className="me-1" />
                         {tab.label}
                       </button>
                     </li>
@@ -381,7 +546,7 @@ const AddDiscount = () => {
                 {/* Error Alert */}
                 {Object.keys(errors).some(key => errors[key]) && (
                   <div className="alert alert-danger alert-dismissible fade show" role="alert">
-                    <i className="fas fa-exclamation-triangle me-2"></i>
+                    <FaExclamationTriangle className="me-2" />
                     Please fix the errors below before submitting the form.
                     <button 
                       type="button" 
@@ -413,12 +578,48 @@ const AddDiscount = () => {
                         />
                         {errors.name && touched.name && (
                           <div className="invalid-feedback d-block">
-                            <i className="fas fa-exclamation-circle me-1"></i>
+                            <FaExclamationTriangle className="me-1" />
                             {errors.name}
                           </div>
                         )}
                         <small className="text-muted">
                           Descriptive name for the discount campaign
+                        </small>
+                      </div>
+
+                      <div className="col-md-6">
+                        <label className="form-label">
+                          Discount Code <span className="text-danger">*</span>
+                        </label>
+                        <div className="input-group">
+                          <input
+                            type="text"
+                            className={getFieldClasses('code')}
+                            name="code"
+                            value={form.code}
+                            onChange={handleChange}
+                            onBlur={handleBlur}
+                            placeholder="e.g., SUMMER20, WELCOME50"
+                            style={{ textTransform: 'uppercase' }}
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-outline-secondary"
+                            onClick={generateRandomCode}
+                            title="Generate random code"
+                          >
+                            <FaKey />
+                          </button>
+                        </div>
+                        {errors.code && touched.code && (
+                          <div className="invalid-feedback d-block">
+                            <FaExclamationTriangle className="me-1" />
+                            {errors.code}
+                          </div>
+                        )}
+                        <small className="text-muted">
+                          4-20 alphanumeric characters. Customers will use this code at checkout.
                         </small>
                       </div>
 
@@ -490,7 +691,7 @@ const AddDiscount = () => {
                         </div>
                         {errors.value && touched.value && (
                           <div className="invalid-feedback d-block">
-                            <i className="fas fa-exclamation-circle me-1"></i>
+                            <FaExclamationTriangle className="me-1" />
                             {errors.value}
                           </div>
                         )}
@@ -502,38 +703,195 @@ const AddDiscount = () => {
                       </div>
 
                       {/* Value Preview */}
-                      <div className="col-md-6">
-                        <div className="card h-100">
+                      <div className="col-md-12">
+                        <div className="card">
                           <div className="card-header bg-light py-2">
                             <h6 className="mb-0">
                               <FaCalculator className="me-2" />
-                              Value Preview
+                              Discount Preview
                             </h6>
                           </div>
                           <div className="card-body">
-                            {form.value ? (
-                              <div className="text-center">
-                                <h3 className={`mb-2 ${form.type === 'percentage' ? 'text-primary' : 'text-success'}`}>
-                                  {form.type === 'percentage' ? (
-                                    <>{form.value}% OFF</>
-                                  ) : (
-                                    <>₹{form.value} OFF</>
+                            <div className="row">
+                              <div className="col-md-6">
+                                <div className="text-center">
+                                  <h6 className="text-muted">Code</h6>
+                                  <h3 className={`mb-2 ${form.code ? 'text-primary' : 'text-muted'}`}>
+                                    {form.code || 'No Code'}
+                                  </h3>
+                                </div>
+                              </div>
+                              <div className="col-md-6">
+                                <div className="text-center">
+                                  <h6 className="text-muted">Discount Value</h6>
+                                  <h3 className={`mb-2 ${form.type === 'percentage' ? 'text-primary' : 'text-success'}`}>
+                                    {form.value ? (
+                                      form.type === 'percentage' ? (
+                                        <>{form.value}% OFF</>
+                                      ) : (
+                                        <>₹{form.value} OFF</>
+                                      )
+                                    ) : 'No Value'}
+                                  </h3>
+                                  {form.value && (
+                                    <small className="text-muted">
+                                      Example: A ₹1,000 product would cost{' '}
+                                      {form.type === 'percentage' ? (
+                                        <>₹{1000 - (1000 * form.value / 100)}</>
+                                      ) : (
+                                        <>₹{1000 - form.value}</>
+                                      )}
+                                    </small>
                                   )}
-                                </h3>
-                                <small className="text-muted">
-                                  Example: A ₹1,000 product would cost{' '}
-                                  {form.type === 'percentage' ? (
-                                    <>₹{1000 - (1000 * form.value / 100)}</>
-                                  ) : (
-                                    <>₹{1000 - form.value}</>
-                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* VALIDATION TAB */}
+                  {activeTab === 'validation' && (
+                    <div className="row g-3">
+                      <div className="col-md-6">
+                        <label className="form-label">
+                          <FaShoppingCart className="me-2" />
+                          Minimum Purchase (Optional)
+                        </label>
+                        <div className="input-group">
+                          <span className="input-group-text">
+                            <FaRupeeSign />
+                          </span>
+                          <input
+                            type="number"
+                            className={getFieldClasses('minPurchase')}
+                            name="minPurchase"
+                            value={form.minPurchase}
+                            onChange={handleChange}
+                            onBlur={handleBlur}
+                            placeholder="e.g., 1000"
+                            min="0"
+                            step="0.01"
+                          />
+                        </div>
+                        {errors.minPurchase && touched.minPurchase && (
+                          <div className="invalid-feedback d-block">
+                            <FaExclamationTriangle className="me-1" />
+                            {errors.minPurchase}
+                          </div>
+                        )}
+                        <small className="text-muted">
+                          Minimum order amount required to use this discount. Leave empty for no minimum.
+                        </small>
+                      </div>
+
+                      <div className="col-md-6">
+                        <label className="form-label">
+                          <FaUsers className="me-2" />
+                          Usage Limit (Optional)
+                        </label>
+                        <div className="input-group">
+                          <input
+                            type="number"
+                            className={getFieldClasses('usageLimit')}
+                            name="usageLimit"
+                            value={form.usageLimit}
+                            onChange={handleChange}
+                            onBlur={handleBlur}
+                            placeholder="e.g., 100"
+                            min="1"
+                          />
+                          <span className="input-group-text">
+                            {form.usageLimit ? 'Uses' : <FaInfinity />}
+                          </span>
+                        </div>
+                        {errors.usageLimit && touched.usageLimit && (
+                          <div className="invalid-feedback d-block">
+                            <FaExclamationTriangle className="me-1" />
+                            {errors.usageLimit}
+                          </div>
+                        )}
+                        <small className="text-muted">
+                          Maximum number of times this discount can be used. Leave empty for unlimited.
+                        </small>
+                      </div>
+
+                      <div className="col-12">
+                        <div className="card">
+                          <div className="card-header bg-light py-2">
+                            <h6 className="mb-0">
+                              <FaUserCheck className="me-2" />
+                              User Restrictions
+                            </h6>
+                          </div>
+                          <div className="card-body">
+                            <div className="form-check form-switch mb-0">
+                              <input
+                                className="form-check-input"
+                                type="checkbox"
+                                id="isOneTimeUse"
+                                name="isOneTimeUse"
+                                checked={form.isOneTimeUse}
+                                onChange={handleChange}
+                              />
+                              <label className="form-check-label" htmlFor="isOneTimeUse">
+                                <strong>One-Time Use Per Customer</strong>
+                                <small className="text-muted d-block">
+                                  If enabled, each customer can use this discount only once.
+                                  Disable to allow multiple uses by same customer.
                                 </small>
-                              </div>
-                            ) : (
-                              <div className="text-center text-muted">
-                                Enter a value to see preview
-                              </div>
-                            )}
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="col-md-6">
+                        <div className="card h-100">
+                          <div className="card-header bg-info text-white py-2">
+                            <h6 className="mb-0">
+                              <FaInfoCircle className="me-2" />
+                              Minimum Purchase Rules
+                            </h6>
+                          </div>
+                          <div className="card-body small">
+                            <ul className="list-unstyled mb-0">
+                              <li className="mb-2">
+                                <strong>No Minimum:</strong> Discount can be used on any order amount
+                              </li>
+                              <li className="mb-2">
+                                <strong>With Minimum:</strong> Order must meet minimum amount
+                              </li>
+                              <li>
+                                <strong>Example:</strong> ₹500 minimum for ₹50 off coupon
+                              </li>
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="col-md-6">
+                        <div className="card h-100">
+                          <div className="card-header bg-warning text-white py-2">
+                            <h6 className="mb-0">
+                              <FaInfoCircle className="me-2" />
+                              Usage Limit Rules
+                            </h6>
+                          </div>
+                          <div className="card-body small">
+                            <ul className="list-unstyled mb-0">
+                              <li className="mb-2">
+                                <strong>Unlimited:</strong> No limit on how many times discount can be used
+                              </li>
+                              <li className="mb-2">
+                                <strong>Limited:</strong> Set specific number of total uses
+                              </li>
+                              <li>
+                                <strong>Example:</strong> 100 uses for flash sale
+                              </li>
+                            </ul>
                           </div>
                         </div>
                       </div>
@@ -716,22 +1074,31 @@ const AddDiscount = () => {
                   {/* NAVIGATION BUTTONS */}
                   <div className="mt-4 pt-3 border-top d-flex justify-content-between">
                     <div>
-                      {activeTab !== 'basic' && (
+                      {activeTab === 'validation' && (
                         <button
                           type="button"
                           className="btn btn-outline-secondary me-2"
                           onClick={() => setActiveTab('basic')}
                         >
-                          <i className="fas fa-arrow-left me-1"></i> Previous
+                          <FaArrowLeft className="me-1" /> Previous
+                        </button>
+                      )}
+                      {activeTab === 'schedule' && (
+                        <button
+                          type="button"
+                          className="btn btn-outline-secondary me-2"
+                          onClick={() => setActiveTab('validation')}
+                        >
+                          <FaArrowLeft className="me-1" /> Previous
                         </button>
                       )}
                       {activeTab !== 'schedule' && (
                         <button
                           type="button"
                           className="btn btn-outline-primary"
-                          onClick={() => setActiveTab('schedule')}
+                          onClick={() => setActiveTab(activeTab === 'basic' ? 'validation' : 'schedule')}
                         >
-                          Next <i className="fas fa-arrow-right ms-1"></i>
+                          Next <FaArrowRight className="ms-1" />
                         </button>
                       )}
                     </div>
@@ -740,11 +1107,7 @@ const AddDiscount = () => {
                       <button
                         type="button"
                         className="btn btn-outline-secondary me-2"
-                        onClick={() => {
-                          if (window.confirm('Are you sure? All unsaved changes will be lost.')) {
-                            navigate('/dashboard/discounts');
-                          }
-                        }}
+                        onClick={handleCancel}
                         disabled={loading}
                       >
                         <FaTimes className="me-1" /> Cancel
@@ -774,14 +1137,14 @@ const AddDiscount = () => {
               <div className="card border-primary shadow-sm help-sidebar">
                 <div className="card-header bg-primary text-white py-2">
                   <h6 className="mb-0">
-                    <i className="fas fa-question-circle me-2"></i>
+                    <FaInfoCircle className="me-2" />
                     Discount Creation Guide
                   </h6>
                 </div>
                 <div className="card-body small" style={{ maxHeight: 'calc(100vh - 150px)', overflowY: 'auto' }}>
                   
                   <div className="alert alert-info py-2 mb-3">
-                    <i className="fas fa-lightbulb me-2"></i>
+                    <FaInfoCircle className="me-2" />
                     <strong>Current Tab:</strong> {tabs.find(t => t.id === activeTab)?.label}
                   </div>
 
@@ -797,6 +1160,16 @@ const AddDiscount = () => {
                         </li>
                         <li className="mb-2">
                           <span className="badge bg-info me-2">2</span>
+                          <strong>Discount Code:</strong>
+                          <div className="ms-3">
+                            • 4-20 alphanumeric characters<br />
+                            • Auto-uppercased<br />
+                            • Customers enter at checkout<br />
+                            • Use "Generate" for random code
+                          </div>
+                        </li>
+                        <li className="mb-2">
+                          <span className="badge bg-warning me-2">3</span>
                           <strong>Discount Type:</strong>
                           <div className="ms-3">
                             • <strong>Percentage:</strong> e.g., 20% off<br />
@@ -804,18 +1177,50 @@ const AddDiscount = () => {
                           </div>
                         </li>
                         <li className="mb-2">
-                          <span className="badge bg-success me-2">3</span>
+                          <span className="badge bg-success me-2">4</span>
                           <strong>Discount Value:</strong>
                           <div className="ms-3">
                             • Percentage: 0-100%<br />
                             • Fixed: Any positive amount
                           </div>
                         </li>
-                        <li className="mb-2">
-                          <span className="badge bg-warning me-2">4</span>
-                          <strong>Preview:</strong> See how discount affects prices
-                        </li>
                       </ul>
+                    </>
+                  )}
+
+                  {activeTab === 'validation' && (
+                    <>
+                      <h6 className="text-primary border-bottom pb-1 mb-2">
+                        <FaUserCheck className="me-2" /> Validation Rules
+                      </h6>
+                      <div className="mb-3">
+                        <div className="alert alert-success small py-2 mb-2">
+                          <strong>Minimum Purchase:</strong>
+                          <ul className="mb-0 ps-3">
+                            <li>Optional minimum order amount</li>
+                            <li>Leave empty for no minimum</li>
+                            <li>Example: ₹1000 minimum for 10% off</li>
+                          </ul>
+                        </div>
+                        
+                        <div className="alert alert-warning small py-2 mb-2">
+                          <strong>Usage Limit:</strong>
+                          <ul className="mb-0 ps-3">
+                            <li>Maximum total uses</li>
+                            <li>Leave empty for unlimited</li>
+                            <li>Example: 100 uses for flash sale</li>
+                          </ul>
+                        </div>
+
+                        <div className="alert alert-info small py-2">
+                          <strong>One-Time Use:</strong>
+                          <ul className="mb-0 ps-3">
+                            <li>Each customer can use only once</li>
+                            <li>Great for welcome discounts</li>
+                            <li>Disable for repeat-use coupons</li>
+                          </ul>
+                        </div>
+                      </div>
                     </>
                   )}
 
@@ -854,9 +1259,11 @@ const AddDiscount = () => {
                     </h6>
                     <ul className="mb-0 ps-3">
                       <li>Use clear, campaign-specific names</li>
-                      <li>For sales, set appropriate start/end dates</li>
-                      <li>Percentage discounts are better for variable prices</li>
-                      <li>Fixed discounts work well for clearance items</li>
+                      <li>Generate unique, memorable codes</li>
+                      <li>Set usage limits for flash sales</li>
+                      <li>Use minimum purchase for high-value discounts</li>
+                      <li>Enable one-time use for welcome discounts</li>
+                      <li>Set appropriate start/end dates for seasonal sales</li>
                       <li>Test discounts before making them public</li>
                     </ul>
                   </div>
@@ -866,7 +1273,7 @@ const AddDiscount = () => {
                     className="btn btn-sm btn-outline-primary"
                     onClick={() => setShowHelp(false)}
                   >
-                    <i className="fas fa-eye-slash me-1"></i> Hide Help
+                    <FaTimes className="me-1" /> Hide Help
                   </button>
                 </div>
               </div>

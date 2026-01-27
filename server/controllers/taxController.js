@@ -340,21 +340,10 @@ export const deleteTax = async (req, res) => {
       });
     }
 
-    if (method === 'hard') {
-      await Tax.findByIdAndDelete(id);
-      return res.json({
-        success: true,
-        message: 'Tax permanently deleted'
-      });
-    }
-
-    // Soft delete (deactivate)
-    tax.isActive = false;
-    await tax.save();
-
-    res.json({
+    await Tax.findByIdAndDelete(id);
+    return res.json({
       success: true,
-      message: 'Tax deactivated successfully'
+      message: 'Tax permanently deleted'
     });
   } catch (error) {
     console.error('Delete Tax Error:', error);
@@ -440,24 +429,11 @@ export const bulkDeleteTaxes = async (req, res) => {
       });
     }
 
-    let result;
-    if (method === 'hard') {
-      result = await Tax.deleteMany({ _id: { $in: taxIds } });
-    } else {
-      result = await Tax.updateMany(
-        { _id: { $in: taxIds } },
-        { $set: { isActive: false } }
-      );
-    }
-
+    await Tax.deleteMany({ _id: { $in: taxIds } });
     res.json({
       success: true,
-      message: method === 'hard' 
-        ? `Successfully deleted ${result.deletedCount} tax(es)`
-        : `Successfully deactivated ${result.modifiedCount} tax(es)`,
-      data: {
-        affectedCount: result.deletedCount || result.modifiedCount
-      }
+      message: 'Taxes deleted successfully',
+      data: { deletedTaxIds: taxIds }
     });
   } catch (error) {
     console.error('Bulk Delete Taxes Error:', error);
